@@ -12,6 +12,42 @@ import type { SetImportProgress } from "./set-importer.server";
 
 const ERROR_CAP = 50;
 
+/**
+ * Scryfall rate limits are per IP, and every set import spawns its own worker
+ * process with its own throttle. Importing several sets at once therefore
+ * bursts Scryfall and fails with HTTP 429, so imports run through a small
+ * semaphore (1 by default) and are processed one after another.
+ */
+const MAX_CONCURRENT_IMPORTS = (() => {
+  const raw = Number(process.env.MAX_CONCURRENT_IMPORTS ?? "1");
+  return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 1;
+})();
+
+class ImportSemaphore {
+  private active = 0;
+  private waiting: Array<() => void> = [];
+
+  constructor(private readonly max: number) {}
+
+  async acquire(): Promise<void> {
+    if (this.active >= this.max) {
+      await new Promise<void>((resolve) => this.waiting.push(resolve));
+    }
+    this.active += 1;
+  }
+
+  release(): void {
+    this.active = Math.max(0, this.active - 1);
+    const next = this.waiting.shift();
+    if (next) {
+      next();
+    }
+  }
+}
+
+const importSemaphore = new ImportSemaphore(MAX_CONCURRENT_IMPORTS);
+
+
 export async function recoverStaleImportJobs(): Promise<number> {
   const result = await db.setImportJob.updateMany({
     where: { status: { in: ["queued", "running"] } },
@@ -166,6 +202,25 @@ async function runJobInBackground(params: {
   cardIds?: string[];
   cardSelections?: Array<{ scryfallId: string; foil: boolean; stock: number }>;
 }): Promise<void> {
+  await importSemaphore.acquire();
+  try {
+    await runJobInBackgroundInner(params);
+  } finally {
+    importSemaphore.release();
+  }
+}
+
+async function runJobInBackgroundInner(params: {
+  jobId: string;
+  shop: string;
+  accessToken: string;
+  adminGraphql: (query: string, options?: Record<string, unknown>) => Promise<Response>;
+  setCode: string;
+  createAsActive: boolean;
+  lang?: string;
+  cardIds?: string[];
+  cardSelections?: Array<{ scryfallId: string; foil: boolean; stock: number }>;
+}): Promise<void> {
   const { jobId, shop, accessToken, setCode, createAsActive, lang, cardIds, cardSelections } = params;
 
   console.log(`[SetImportQueue] starting import for set=${setCode} job=${jobId}`);
@@ -227,8 +282,17 @@ async function runJobInBackground(params: {
     stdio: "inherit",
     env: { ...process.env, DATABASE_URL: workerDbUrl },
   });
-  child.on("error", (err) => console.error(`[SetImportQueue] spawn error: ${err.message}`));
-  child.unref();
+  // Wait for the worker to finish so the semaphore keeps imports serialized.
+  await new Promise<void>((resolve) => {
+    child.on("error", (err) => {
+      console.error(`[SetImportQueue] spawn error: ${err.message}`);
+      resolve();
+    });
+    child.on("exit", (code) => {
+      console.log(`[SetImportQueue] worker finished job=${jobId} code=${code ?? "null"}`);
+      resolve();
+    });
+  });
 }
 
 void recoverStaleImportJobs();
