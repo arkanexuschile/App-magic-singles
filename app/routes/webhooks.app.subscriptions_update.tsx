@@ -1,10 +1,3 @@
-import type { ActionFunctionArgs } from "@remix-run/node";
-import { authenticate } from "../shopify.server";
+import { createAckWebhookHandler } from "../services/webhook-handlers.server";
 
-export const action = async ({ request }: ActionFunctionArgs) => {
-  const { shop, topic } = await authenticate.webhook(request);
-
-  console.log(`Received ${topic} webhook for ${shop}`);
-
-  return new Response();
-};
+export const action = createAckWebhookHandler("app/subscriptions_update");
