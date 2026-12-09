@@ -3,14 +3,31 @@ import db from "../db.server";
 import { authenticate } from "../shopify.server";
 
 /**
- * Webhooks that only need to acknowledge the delivery.
+ * `authenticate.webhook` validates the HMAC and then loads (and, with expiring
+ * offline tokens, refreshes) the shop's offline session. When the app was
+ * already uninstalled the refresh fails and the SDK throws
+ * `new Response(undefined, { status: 500 })`, which used to bubble up as a 500
+ * and made Shopify retry the webhook over and over.
  *
- * `authenticate.webhook` also validates the HMAC and tries to load (and, with
- * expiring offline tokens, refresh) the shop's offline session. For shops that
- * already uninstalled the app that refresh fails, which used to bubble up as a
- * 500 and made Shopify retry the webhook over and over. We keep the auth
- * failures (invalid HMAC/method) but acknowledge everything else.
+ * Only real authentication failures (bad HMAC, wrong method, bad payload) keep
+ * their status. Anything else is logged and acknowledged, because these
+ * handlers are idempotent and there is nothing the merchant can do about it.
  */
+function isAuthFailure(error: unknown): error is Response {
+  return error instanceof Response && [400, 401, 405].includes(error.status);
+}
+
+function describeError(error: unknown): string {
+  if (error instanceof Response) {
+    return `Response ${error.status} ${error.statusText || ""}`.trim();
+  }
+  if (error instanceof Error) {
+    return error.stack ?? error.message;
+  }
+  return String(error);
+}
+
+/** Webhooks that only need to acknowledge the delivery. */
 export function createAckWebhookHandler(label: string) {
   return async ({ request }: ActionFunctionArgs) => {
     try {
@@ -18,16 +35,11 @@ export function createAckWebhookHandler(label: string) {
       console.log(`Received ${topic} webhook for ${shop}`);
       return new Response();
     } catch (error) {
-      if (error instanceof Response) {
+      if (isAuthFailure(error)) {
         throw error;
       }
       const shop = request.headers.get("x-shopify-shop-domain") ?? "unknown";
-      console.error(
-        `[webhook:${label}] failed for ${shop}`,
-        error instanceof Error ? error.stack : String(error),
-      );
-      // Acknowledge: the handler has nothing else to do and the delivery is
-      // idempotent. Returning 5xx here only makes Shopify retry.
+      console.error(`[webhook:${label}] failed for ${shop}`, describeError(error));
       return new Response();
     }
   };
@@ -54,14 +66,11 @@ export function createCleanupWebhookHandler(label: string) {
       await db.syncConfiguration.deleteMany({ where: { shop } });
       return new Response();
     } catch (error) {
-      if (error instanceof Response) {
+      if (isAuthFailure(error)) {
         throw error;
       }
       const shop = request.headers.get("x-shopify-shop-domain");
-      console.error(
-        `[webhook:${label}] failed for ${shop ?? "unknown"}`,
-        error instanceof Error ? error.stack : String(error),
-      );
+      console.error(`[webhook:${label}] failed for ${shop ?? "unknown"}`, describeError(error));
       if (shop) {
         try {
           await deleteShopData(shop);
@@ -69,7 +78,7 @@ export function createCleanupWebhookHandler(label: string) {
         } catch (cleanupError) {
           console.error(
             `[webhook:${label}] cleanup failed for ${shop}`,
-            cleanupError instanceof Error ? cleanupError.stack : String(cleanupError),
+            describeError(cleanupError),
           );
           // Let Shopify retry only when we could not delete the data.
           return new Response(undefined, { status: 500 });
@@ -102,14 +111,11 @@ export function createScopesUpdateWebhookHandler() {
       }
       return new Response();
     } catch (error) {
-      if (error instanceof Response) {
+      if (isAuthFailure(error)) {
         throw error;
       }
       const shop = request.headers.get("x-shopify-shop-domain") ?? "unknown";
-      console.error(
-        `[webhook:app/scopes_update] failed for ${shop}`,
-        error instanceof Error ? error.stack : String(error),
-      );
+      console.error(`[webhook:app/scopes_update] failed for ${shop}`, describeError(error));
       return new Response();
     }
   };
