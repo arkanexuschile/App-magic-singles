@@ -610,12 +610,39 @@ async function ensureValidOfflineAccessToken(params: {
     id: string;
     accessToken: string;
     refreshToken: string | null;
+    expires: Date | null;
   };
 }): Promise<{
   ok: boolean;
   accessToken?: string;
   message?: string;
 }> {
+  // Expiring offline tokens: when the stored token is already expired (or about
+  // to), refresh first. Probing with a dead token only produces avoidable 401s.
+  const expiresAtMs = params.session.expires ? params.session.expires.getTime() : null;
+  const expiresSoon =
+    expiresAtMs !== null && expiresAtMs <= Date.now() + 5 * 60 * 1000;
+  if (expiresSoon && params.session.refreshToken) {
+    logScheduler("offline token expired, refreshing before probe", {
+      shop: params.shop,
+      runKind: params.runKind,
+    });
+    const proactiveRefresh = await refreshOfflineAccessToken({
+      shop: params.shop,
+      sessionId: params.session.id,
+      refreshToken: params.session.refreshToken,
+      runKind: params.runKind,
+    });
+    if (proactiveRefresh.ok && proactiveRefresh.accessToken) {
+      return { ok: true, accessToken: proactiveRefresh.accessToken };
+    }
+    logScheduler("proactive refresh failed, falling back to probe", {
+      shop: params.shop,
+      runKind: params.runKind,
+      message: proactiveRefresh.message ?? null,
+    });
+  }
+
   const probe = await probeOfflineAdminToken(params.shop, params.session.accessToken);
   if (probe.ok) {
     return { ok: true, accessToken: params.session.accessToken };
@@ -719,6 +746,7 @@ async function resolveValidOfflineAccessTokenForShop(params: {
         id: session.id,
         accessToken: session.accessToken,
         refreshToken: session.refreshToken ?? null,
+        expires: session.expires ?? null,
       },
     });
     if (ensured.ok && ensured.accessToken) {
