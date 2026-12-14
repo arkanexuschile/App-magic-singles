@@ -237,3 +237,13 @@ model SetImportJob {
   @@index([shop, status])
   @@index([shop, setCode, createdAt])
 }
+
+/// Merchant that claimed one of the 9 "Titanes de Urza" founder slots.
+model FounderSlot {
+  id        String   @id @default(cuid())
+  shop      String   @unique
+  note      String?
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+}

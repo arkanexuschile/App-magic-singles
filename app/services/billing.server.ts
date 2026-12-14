@@ -2,20 +2,36 @@ import { redirect } from "@remix-run/node";
 import { BillingReplacementBehavior } from "@shopify/shopify-app-remix/server";
 import {
   authenticate,
-  ANNUAL_PLAN,
-  MONTHLY_PLAN,
+  BILLING_FOUNDER_SLOTS,
+  FOUNDER_ANNUAL_PLAN,
+  FOUNDER_MONTHLY_PLAN,
+  STANDARD_ANNUAL_PLAN,
+  STANDARD_MONTHLY_PLAN,
   getBillingPlans,
   isBillingTestMode,
   isBillingEnabled,
 } from "../shopify.server";
 import type { BillingPlanInfo } from "../shopify.server";
+import db from "../db.server";
 
-export { MONTHLY_PLAN, ANNUAL_PLAN, getBillingPlans };
+export {
+  FOUNDER_ANNUAL_PLAN,
+  FOUNDER_MONTHLY_PLAN,
+  STANDARD_ANNUAL_PLAN,
+  STANDARD_MONTHLY_PLAN,
+  getBillingPlans,
+  BILLING_FOUNDER_SLOTS,
+};
 export type { BillingPlanInfo };
 
-export type BillingPlanKey = typeof MONTHLY_PLAN | typeof ANNUAL_PLAN;
+export const ALL_PLANS: string[] = [
+  STANDARD_MONTHLY_PLAN,
+  STANDARD_ANNUAL_PLAN,
+  FOUNDER_MONTHLY_PLAN,
+  FOUNDER_ANNUAL_PLAN,
+];
 
-export const ACTIVE_PLANS: BillingPlanKey[] = [MONTHLY_PLAN, ANNUAL_PLAN];
+export const FOUNDER_PLANS: string[] = [FOUNDER_MONTHLY_PLAN, FOUNDER_ANNUAL_PLAN];
 
 /**
  * The Remix billing helpers are generic over the app config, but the inferred
@@ -24,19 +40,16 @@ export const ACTIVE_PLANS: BillingPlanKey[] = [MONTHLY_PLAN, ANNUAL_PLAN];
  */
 type BillingApi = {
   require: (options: {
-    plans: BillingPlanKey[];
+    plans: string[];
     isTest?: boolean;
     onFailure: () => Promise<Response>;
   }) => Promise<unknown>;
-  check: (options: {
-    plans: BillingPlanKey[];
-    isTest?: boolean;
-  }) => Promise<{
+  check: (options: { plans: string[]; isTest?: boolean }) => Promise<{
     hasActivePayment: boolean;
     appSubscriptions?: Array<{ id: string; name?: string | null }>;
   }>;
   request: (options: {
-    plan: BillingPlanKey;
+    plan: string;
     isTest?: boolean;
     replacementBehavior?: BillingReplacementBehavior;
   }) => Promise<never>;
@@ -53,25 +66,51 @@ function asBillingApi(billing: unknown): BillingApi {
 
 export type BillingStatus = {
   hasActivePayment: boolean;
-  activePlanKey: BillingPlanKey | null;
+  activePlanKey: string | null;
   activePlanName: string | null;
   isTestMode: boolean;
   subscriptionId: string | null;
   plans: BillingPlanInfo[];
+  founderSlotsLeft: number;
+  hasFounderSlot: boolean;
 };
 
-function planKeyForName(name: string | null | undefined): BillingPlanKey | null {
-  if (name === MONTHLY_PLAN) {
-    return MONTHLY_PLAN;
-  }
-  if (name === ANNUAL_PLAN) {
-    return ANNUAL_PLAN;
-  }
-  return null;
+export function isKnownPlan(plan: string | null | undefined): plan is string {
+  return typeof plan === "string" && ALL_PLANS.includes(plan);
 }
 
-export function isKnownPlan(plan: string | null | undefined): plan is BillingPlanKey {
-  return plan === MONTHLY_PLAN || plan === ANNUAL_PLAN;
+export function isFounderPlan(plan: string | null | undefined): boolean {
+  return typeof plan === "string" && FOUNDER_PLANS.includes(plan);
+}
+
+export async function countFounderSlots(): Promise<number> {
+  return db.founderSlot.count();
+}
+
+export async function hasFounderSlot(shop: string): Promise<boolean> {
+  const row = await db.founderSlot.findUnique({ where: { shop } });
+  return Boolean(row);
+}
+
+/**
+ * Claims a founder slot for the shop if there is one available. Returns true if
+ * the shop already had one or just got it.
+ */
+export async function claimFounderSlot(shop: string): Promise<boolean> {
+  if (await hasFounderSlot(shop)) {
+    return true;
+  }
+  const used = await countFounderSlots();
+  if (used >= BILLING_FOUNDER_SLOTS) {
+    return false;
+  }
+  try {
+    await db.founderSlot.create({ data: { shop } });
+    return true;
+  } catch {
+    // Unique constraint: another request claimed it for this shop.
+    return hasFounderSlot(shop);
+  }
 }
 
 /**
@@ -85,7 +124,7 @@ export async function requireActiveSubscription(request: Request): Promise<void>
   }
   const { billing } = await authenticate.admin(request);
   await asBillingApi(billing).require({
-    plans: ACTIVE_PLANS,
+    plans: ALL_PLANS,
     isTest: isBillingTestMode(),
     onFailure: async () => {
       // Preserve the embedded auth query params (embedded, hmac, host,
@@ -102,20 +141,30 @@ export async function requireActiveSubscription(request: Request): Promise<void>
  * merchant can switch to. Used by the billing page itself.
  */
 export async function getBillingStatus(request: Request): Promise<BillingStatus> {
-  const { billing } = await authenticate.admin(request);
+  const { billing, session } = await authenticate.admin(request);
   const { hasActivePayment, appSubscriptions } = await asBillingApi(billing).check({
-    plans: ACTIVE_PLANS,
+    plans: ALL_PLANS,
     isTest: isBillingTestMode(),
   });
   const subscription = appSubscriptions?.[0] ?? null;
+  const activePlanKey = subscription?.name && isKnownPlan(subscription.name)
+    ? subscription.name
+    : null;
+
+  const [usedSlots, shopHasSlot] = await Promise.all([
+    countFounderSlots(),
+    hasFounderSlot(session.shop),
+  ]);
 
   return {
     hasActivePayment,
-    activePlanKey: planKeyForName(subscription?.name),
+    activePlanKey,
     activePlanName: subscription?.name ?? null,
     isTestMode: isBillingTestMode(),
     subscriptionId: subscription?.id ?? null,
     plans: getBillingPlans(),
+    founderSlotsLeft: Math.max(0, BILLING_FOUNDER_SLOTS - usedSlots),
+    hasFounderSlot: shopHasSlot,
   };
 }
 
@@ -124,9 +173,17 @@ export async function getBillingStatus(request: Request): Promise<BillingStatus>
  * subscription, `replacementBehavior: STANDARD` makes Shopify prorate the
  * unused time and create the new charge instead of requiring a cancel first.
  */
-export async function requestPlan(request: Request, plan: BillingPlanKey): Promise<never> {
-  const { billing } = await authenticate.admin(request);
+export async function requestPlan(request: Request, plan: string): Promise<never> {
+  const { billing, session } = await authenticate.admin(request);
   const status = await getBillingStatus(request);
+
+  if (isFounderPlan(plan)) {
+    const claimed = await claimFounderSlot(session.shop);
+    if (!claimed) {
+      throw new Response("Founder slots are no longer available", { status: 409 });
+    }
+  }
+
   return asBillingApi(billing).request({
     plan,
     isTest: isBillingTestMode(),

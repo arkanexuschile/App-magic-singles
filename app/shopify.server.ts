@@ -11,27 +11,49 @@ import { startPriceSyncScheduler } from "./services/sync-scheduler.server";
 import { ensureProductMetafieldDefinitions } from "./services/metafield-definitions.server";
 import { createShopAdminClient } from "./services/shopify/admin-client.server";
 
-export const MONTHLY_PLAN = "Monthly subscription";
-export const ANNUAL_PLAN = "Annual subscription";
+export const STANDARD_MONTHLY_PLAN = "Standard Monthly";
+export const STANDARD_ANNUAL_PLAN = "Standard Annual";
+export const FOUNDER_MONTHLY_PLAN = "Founder Monthly";
+export const FOUNDER_ANNUAL_PLAN = "Founder Annual";
 
-export const BILLING_TRIAL_DAYS = 7;
+export const BILLING_TRIAL_DAYS = 14;
+/** SKUs with stock included in the base price of every plan. */
+export const BILLING_BLOCK_SIZE = 10_000;
+/** Available founder (Titanes de Urza) slots. */
+export const BILLING_FOUNDER_SLOTS = 9;
+
+function billingNumber(name: string, fallback: number): number {
+  const raw = Number(process.env[name] ?? fallback);
+  return Number.isFinite(raw) && raw > 0 ? raw : fallback;
+}
 
 function billingPlanAmount(): number {
-  const raw = Number(process.env.BILLING_PLAN_PRICE ?? "19");
-  return Number.isFinite(raw) && raw > 0 ? raw : 19;
+  return billingNumber("BILLING_STANDARD_MONTHLY", 29);
 }
 
 function billingAnnualAmount(): number {
-  const raw = Number(process.env.BILLING_ANNUAL_PRICE ?? "220");
-  return Number.isFinite(raw) && raw > 0 ? raw : 220;
+  return billingNumber("BILLING_STANDARD_ANNUAL", 290);
+}
+
+function billingFounderAmount(): number {
+  return billingNumber("BILLING_FOUNDER_MONTHLY", 19);
+}
+
+function billingFounderAnnualAmount(): number {
+  return billingNumber("BILLING_FOUNDER_ANNUAL", 190);
 }
 
 export type BillingPlanInfo = {
   key: string;
+  kind: "standard" | "founder";
   amount: number;
   currencyCode: string;
   interval: "every_30_days" | "annual";
   trialDays: number;
+  /** Price of each additional 10k-SKU block (also the usage cap). */
+  extraBlockAmount: number;
+  /** Maximum total charge before Shopify asks the merchant to approve more. */
+  maxCharge: number;
 };
 
 /**
@@ -40,22 +62,56 @@ export type BillingPlanInfo = {
  */
 export function getBillingPlans(): BillingPlanInfo[] {
   const currencyCode = billingCurrency();
+  const monthly = billingPlanAmount();
+  const annual = billingAnnualAmount();
+  const founderMonthly = billingFounderAmount();
+  const founderAnnual = billingFounderAnnualAmount();
+  const base = { currencyCode, trialDays: BILLING_TRIAL_DAYS };
   return [
     {
-      key: MONTHLY_PLAN,
-      amount: billingPlanAmount(),
-      currencyCode,
+      key: STANDARD_MONTHLY_PLAN,
+      kind: "standard",
+      amount: monthly,
       interval: "every_30_days",
-      trialDays: BILLING_TRIAL_DAYS,
+      extraBlockAmount: monthly,
+      maxCharge: monthly * 2,
+      ...base,
     },
     {
-      key: ANNUAL_PLAN,
-      amount: billingAnnualAmount(),
-      currencyCode,
+      key: STANDARD_ANNUAL_PLAN,
+      kind: "standard",
+      amount: annual,
       interval: "annual",
-      trialDays: BILLING_TRIAL_DAYS,
+      extraBlockAmount: annual,
+      maxCharge: annual * 2,
+      ...base,
+    },
+    {
+      key: FOUNDER_MONTHLY_PLAN,
+      kind: "founder",
+      amount: founderMonthly,
+      interval: "every_30_days",
+      extraBlockAmount: founderMonthly,
+      maxCharge: founderMonthly * 2,
+      ...base,
+    },
+    {
+      key: FOUNDER_ANNUAL_PLAN,
+      kind: "founder",
+      amount: founderAnnual,
+      interval: "annual",
+      extraBlockAmount: founderAnnual,
+      maxCharge: founderAnnual * 2,
+      ...base,
     },
   ];
+}
+
+export function getBillingPlanByKey(key: string | null | undefined): BillingPlanInfo | null {
+  if (!key) {
+    return null;
+  }
+  return getBillingPlans().find((plan) => plan.key === key) ?? null;
 }
 
 function billingCurrency(): string {
@@ -89,7 +145,7 @@ const shopify = shopifyApp({
   sessionStorage: new PrismaSessionStorage(prisma),
   distribution: AppDistribution.AppStore,
   billing: {
-    [MONTHLY_PLAN]: {
+    [STANDARD_MONTHLY_PLAN]: {
       trialDays: BILLING_TRIAL_DAYS,
       lineItems: [
         {
@@ -97,15 +153,59 @@ const shopify = shopifyApp({
           currencyCode: billingCurrency(),
           interval: BillingInterval.Every30Days,
         },
+        {
+          amount: billingPlanAmount(),
+          currencyCode: billingCurrency(),
+          interval: BillingInterval.Usage,
+          terms: `USD ${billingPlanAmount()} per additional ${BILLING_BLOCK_SIZE.toLocaleString("en-US")} SKUs with stock`,
+        },
       ],
     },
-    [ANNUAL_PLAN]: {
+    [STANDARD_ANNUAL_PLAN]: {
       trialDays: BILLING_TRIAL_DAYS,
       lineItems: [
         {
           amount: billingAnnualAmount(),
           currencyCode: billingCurrency(),
           interval: BillingInterval.Annual,
+        },
+        {
+          amount: billingAnnualAmount(),
+          currencyCode: billingCurrency(),
+          interval: BillingInterval.Usage,
+          terms: `USD ${billingAnnualAmount()} per additional ${BILLING_BLOCK_SIZE.toLocaleString("en-US")} SKUs with stock (12 months)`,
+        },
+      ],
+    },
+    [FOUNDER_MONTHLY_PLAN]: {
+      trialDays: BILLING_TRIAL_DAYS,
+      lineItems: [
+        {
+          amount: billingFounderAmount(),
+          currencyCode: billingCurrency(),
+          interval: BillingInterval.Every30Days,
+        },
+        {
+          amount: billingFounderAmount(),
+          currencyCode: billingCurrency(),
+          interval: BillingInterval.Usage,
+          terms: `Founder price: USD ${billingFounderAmount()} per additional ${BILLING_BLOCK_SIZE.toLocaleString("en-US")} SKUs with stock`,
+        },
+      ],
+    },
+    [FOUNDER_ANNUAL_PLAN]: {
+      trialDays: BILLING_TRIAL_DAYS,
+      lineItems: [
+        {
+          amount: billingFounderAnnualAmount(),
+          currencyCode: billingCurrency(),
+          interval: BillingInterval.Annual,
+        },
+        {
+          amount: billingFounderAnnualAmount(),
+          currencyCode: billingCurrency(),
+          interval: BillingInterval.Usage,
+          terms: `Founder price: USD ${billingFounderAnnualAmount()} per additional ${BILLING_BLOCK_SIZE.toLocaleString("en-US")} SKUs with stock (12 months)`,
         },
       ],
     },

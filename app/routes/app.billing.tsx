@@ -16,12 +16,15 @@ import {
 import { authenticate, isBillingEnabled } from "../shopify.server";
 import type { BillingPlanInfo } from "../shopify.server";
 import {
+  BILLING_FOUNDER_SLOTS,
   cancelActiveSubscription,
   getBillingStatus,
   isKnownPlan,
   requestPlan,
 } from "../services/billing.server";
 import { detectLanguage } from "../utils/i18n";
+
+const BLOCK_SIZE = 10_000;
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   await authenticate.admin(request);
@@ -47,9 +50,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         { status: 400 },
       );
     }
-    // Replacing an existing subscription requires a replacement behavior so
-    // Shopify prorates the unused time and records the new charge instead of
-    // asking the merchant to cancel first.
     await requestPlan(request, requestedPlan);
     return json({ ok: true });
   }
@@ -72,10 +72,9 @@ export const action = async ({ request }: ActionFunctionArgs) => {
 };
 
 function planTitle(plan: BillingPlanInfo, isEs: boolean): string {
-  if (plan.interval === "annual") {
-    return isEs ? "Plan anual" : "Annual plan";
-  }
-  return isEs ? "Plan mensual" : "Monthly plan";
+  const interval = plan.interval === "annual" ? (isEs ? "Anual" : "Annual") : isEs ? "Mensual" : "Monthly";
+  const kind = plan.kind === "founder" ? (isEs ? "Titanes de Urza · " : "Founder · ") : "";
+  return `${kind}${interval}`;
 }
 
 function planIntervalLabel(plan: BillingPlanInfo, isEs: boolean): string {
@@ -92,6 +91,13 @@ export default function BillingPage() {
   const isEs = lang === "es";
   const busy = navigation.state === "submitting";
   const activePlan = status.plans.find((plan) => plan.key === status.activePlanKey) ?? null;
+
+  // Founder plans are only offered while slots remain (or to a shop that already
+  // holds one, so it can switch between its monthly and annual founder price).
+  const founderAvailable = status.hasFounderSlot || status.founderSlotsLeft > 0;
+  const visiblePlans = status.plans.filter((plan) => plan.kind === "standard" || founderAvailable);
+  const founderMonthlyPlan =
+    status.plans.find((plan) => plan.kind === "founder" && plan.interval === "every_30_days") ?? null;
 
   return (
     <Page>
@@ -119,19 +125,13 @@ export default function BillingPage() {
                   <Text as="p" variant="bodyMd">
                     <strong>{planTitle(activePlan, isEs)}</strong> —{" "}
                     {activePlan.currencyCode} {activePlan.amount}{" "}
-                    {activePlan.interval === "annual"
-                      ? isEs
-                        ? "/ año"
-                        : "/ year"
-                      : isEs
-                        ? "/ 30 días"
-                        : "/ 30 days"}
+                    {planIntervalLabel(activePlan, isEs)}
                   </Text>
                 ) : (
                   <Text as="p" variant="bodyMd" tone="subdued">
                     {isEs
-                      ? "Elige un plan para continuar. Todos incluyen 7 días de prueba gratis."
-                      : "Pick a plan to continue. All plans include a 7-day free trial."}
+                      ? "Elige un plan para continuar. Incluye 14 días de prueba y una edición completa de regalo."
+                      : "Pick a plan to continue. Includes a 14-day trial and one free full edition."}
                   </Text>
                 )}
                 {status.isTestMode && (
@@ -151,11 +151,18 @@ export default function BillingPage() {
                 </Text>
                 <Text as="p" variant="bodySm" tone="subdued">
                   {isEs
-                    ? "Puedes cambiar de plan cuando quieras. Shopify prorratea el saldo no usado y registra el cargo en Configuración → Plan y facturación del admin."
-                    : "You can switch plans at any time. Shopify prorates unused time and records the charge under Settings → Plan and billing in the admin."}
+                    ? `Cada plan incluye ${BLOCK_SIZE.toLocaleString("es-CL")} SKUs con stock. Cada bloque adicional de 10.000 se cobra aparte y puedes autorizar más cuando lo necesites.`
+                    : `Every plan includes ${BLOCK_SIZE.toLocaleString("en-US")} SKUs with stock. Each additional 10,000 block is charged separately, and you can approve more when needed.`}
                 </Text>
+                {founderAvailable && founderMonthlyPlan && (
+                  <Banner tone="info">
+                    {isEs
+                      ? `Titanes de Urza: quedan ${status.founderSlotsLeft} de ${BILLING_FOUNDER_SLOTS} cupos con precio de fundador (${founderMonthlyPlan.currencyCode} ${founderMonthlyPlan.amount}/mes y ${founderMonthlyPlan.extraBlockAmount} por bloque extra).`
+                      : `Titanes de Urza: ${status.founderSlotsLeft} of ${BILLING_FOUNDER_SLOTS} founder slots left (${founderMonthlyPlan.currencyCode} ${founderMonthlyPlan.amount}/month and ${founderMonthlyPlan.extraBlockAmount} per extra block).`}
+                  </Banner>
+                )}
                 <BlockStack gap="300">
-                  {status.plans.map((plan) => {
+                  {visiblePlans.map((plan) => {
                     const isActive = status.activePlanKey === plan.key;
                     return (
                       <Card key={plan.key} padding="300">
@@ -165,6 +172,7 @@ export default function BillingPage() {
                               <Text as="h3" variant="headingSm">
                                 {planTitle(plan, isEs)}
                               </Text>
+                              {plan.kind === "founder" && <Badge tone="attention">Titanes</Badge>}
                               {isActive && (
                                 <Badge tone="success">
                                   {isEs ? "Plan actual" : "Current plan"}
@@ -177,6 +185,11 @@ export default function BillingPage() {
                               {isEs
                                 ? `${plan.trialDays} días de prueba`
                                 : `${plan.trialDays}-day trial`}
+                            </Text>
+                            <Text as="p" variant="bodySm" tone="subdued">
+                              {isEs
+                                ? `Hasta ${plan.currencyCode} ${plan.maxCharge} sin aprobación adicional · ${plan.currencyCode} ${plan.extraBlockAmount} por cada 10.000 SKUs extra`
+                                : `Up to ${plan.currencyCode} ${plan.maxCharge} without extra approval · ${plan.currencyCode} ${plan.extraBlockAmount} per additional 10,000 SKUs`}
                             </Text>
                           </BlockStack>
                           {!isActive && (
@@ -221,8 +234,8 @@ export default function BillingPage() {
                   </Text>
                   <Text as="p" variant="bodySm" tone="subdued">
                     {isEs
-                      ? "Si cancelas, la app deja de sincronizar hasta que elijas un plan de nuevo."
-                      : "If you cancel, the app stops syncing until you pick a plan again."}
+                      ? "Si cancelas, se detienen la sincronización y las importaciones nuevas. Tus productos ya creados se mantienen en la tienda."
+                      : "If you cancel, syncing and new imports stop. Products already created stay in your store."}
                   </Text>
                   <Form method="post">
                     <input type="hidden" name="intent" value="cancel" />
