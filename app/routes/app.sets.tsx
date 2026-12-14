@@ -28,6 +28,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { authenticate } from "../shopify.server";
 import { requireActiveSubscription } from "../services/billing.server";
 import { detectLanguage } from "../utils/i18n";
+import { checkTrialImport } from "../services/trial.server";
 import {
   listScryfallSets,
   searchScryfallSets,
@@ -131,6 +132,16 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   const accessToken = session.accessToken;
   if (!accessToken) {
     return json({ error: "Missing shop access token" }, { status: 401 });
+  }
+
+  const trialCheck = await checkTrialImport({
+    shop: session.shop,
+    adminGraphql: admin.graphql,
+    setCodes: [setCode],
+    isEs: lang === "es",
+  });
+  if (!trialCheck.allowed) {
+    return json({ error: trialCheck.error }, { status: 400 });
   }
 
   const { job, alreadyRunning } = await enqueueSetImport({

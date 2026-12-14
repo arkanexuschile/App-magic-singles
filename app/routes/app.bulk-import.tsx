@@ -36,6 +36,7 @@ import {
   fetchAllCards,
 } from "../services/set-importer.server";
 import { buildCatalogBuffer, parseImportBuffer } from "../services/bulk-import.server";
+import { checkTrialImport } from "../services/trial.server";
 import {
   enqueueSetImport,
   listSetImportJobs,
@@ -165,6 +166,16 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         },
         { status: 400 },
       );
+    }
+
+    const trialCheck = await checkTrialImport({
+      shop: session.shop,
+      adminGraphql: admin.graphql,
+      setCodes: groups.map((group) => group.setCode),
+      isEs,
+    });
+    if (!trialCheck.allowed) {
+      return json({ error: trialCheck.error }, { status: 400 });
     }
 
     const enqueued: Array<{ setCode: string; total: number }> = [];

@@ -149,6 +149,14 @@ export default function BillingPage() {
               </BlockStack>
             </Card>
 
+            {status.usage && status.usage.blocks > 1 && !status.usage.capReached && (
+              <Banner tone="warning">
+                {isEs
+                  ? `Superaste el bloque incluido: se están cobrando ${status.usage.extraBlocks} bloque(s) extra según el stock actual.`
+                  : `You passed the included block: ${status.usage.extraBlocks} extra block(s) are being charged based on current stock.`}
+              </Banner>
+            )}
+
             {status.usage && (
               <Card>
                 <BlockStack gap="200">
