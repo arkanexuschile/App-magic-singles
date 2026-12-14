@@ -93,7 +93,7 @@ export async function fetchAllCards(setCode: string, langs?: string[]): Promise<
   return cards;
 }
 
-const CATALOG_HEADER = [
+const CATALOG_HEADER_ES = [
   "set_code",
   "scryfall_id",
   "nombre",
@@ -105,6 +105,20 @@ const CATALOG_HEADER = [
   "imagen_url",
   "cantidad",
   "INCLUIR",
+];
+
+const CATALOG_HEADER_EN = [
+  "set_code",
+  "scryfall_id",
+  "name",
+  "collector number",
+  "rarity",
+  "language",
+  "edition",
+  "finish",
+  "image_url",
+  "quantity",
+  "INCLUDE",
 ];
 
 const LANG_NAME: Record<string, string> = {
@@ -161,7 +175,8 @@ function sheetNameForSet(setCode: string, used: Set<string>): string {
 }
 
 /** Assemble an Excel catalog buffer. One sheet per edition (set). */
-export function buildCatalogBuffer(cards: ScryfallCardInfo[]): Buffer {
+export function buildCatalogBuffer(cards: ScryfallCardInfo[], lang: "es" | "en" = "es"): Buffer {
+  const catalogHeader = lang === "en" ? CATALOG_HEADER_EN : CATALOG_HEADER_ES;
   const grouped = new Map<string, ScryfallCardInfo[]>();
   for (const c of cards) {
     const set = grouped.get(c.setCode) ?? [];
@@ -172,7 +187,7 @@ export function buildCatalogBuffer(cards: ScryfallCardInfo[]): Buffer {
   const wb = XLSX.utils.book_new();
   const usedNames = new Set<string>();
   for (const [setCode, setCards] of grouped) {
-    const rows: Array<Array<string>> = [CATALOG_HEADER];
+    const rows: Array<Array<string>> = [catalogHeader];
     for (const c of setCards) {
       const finished = c.finishes?.length ? c.finishes : [];
       const emit = finished.length > 0 ? finished : ["nonfoil"];
@@ -221,9 +236,9 @@ export function parseImportBuffer(buffer: ArrayBuffer): ExportGroup[] {
     const header = rows[0].map((h) => String(h ?? "").trim().toLowerCase());
     const setCol = header.indexOf("set_code");
     const idCol = header.indexOf("scryfall_id");
-    const finishCol = header.indexOf("acabado");
-    const includeCol = header.indexOf("incluir");
-    const stockCol = header.indexOf("cantidad");
+    const finishCol = header.findIndex((h) => h === "acabado" || h === "finish");
+    const includeCol = header.findIndex((h) => h === "incluir" || h === "include");
+    const stockCol = header.findIndex((h) => h === "cantidad" || h === "quantity");
 
     if (setCol < 0 || idCol < 0) {
       throw new Error("MISSING_COLUMNS");

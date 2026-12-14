@@ -126,6 +126,7 @@ export async function enqueueSetImport(params: {
   setCode: string;
   createAsActive: boolean;
   lang?: string;
+  uiLang?: "es" | "en";
   cardIds?: string[];
   cardSelections?: Array<{ scryfallId: string; foil: boolean; stock: number }>;
 }): Promise<{ job: SetImportJobView; alreadyRunning: boolean }> {
@@ -199,6 +200,7 @@ async function runJobInBackground(params: {
   setCode: string;
   createAsActive: boolean;
   lang?: string;
+  uiLang?: "es" | "en";
   cardIds?: string[];
   cardSelections?: Array<{ scryfallId: string; foil: boolean; stock: number }>;
 }): Promise<void> {
@@ -218,6 +220,7 @@ async function runJobInBackgroundInner(params: {
   setCode: string;
   createAsActive: boolean;
   lang?: string;
+  uiLang?: "es" | "en";
   cardIds?: string[];
   cardSelections?: Array<{ scryfallId: string; foil: boolean; stock: number }>;
 }): Promise<void> {
@@ -245,7 +248,10 @@ async function runJobInBackgroundInner(params: {
   }
 
   try {
-    await ensureProductMetafieldDefinitions(createShopAdminClient(shop, accessToken).graphql);
+    await ensureProductMetafieldDefinitions(
+      createShopAdminClient(shop, accessToken).graphql,
+      params.uiLang,
+    );
   } catch (error) {
     await db.setImportJob.update({
       where: { id: jobId },
@@ -275,6 +281,7 @@ async function runJobInBackgroundInner(params: {
     cardIds,
     cardSelections: hasSelections ? cardSelections : undefined,
     genericDescription: config.genericDescription || "",
+    uiLang: params.uiLang ?? process.env.DEFAULT_LOCALE ?? "es",
   });
 
   console.log(`[SetImportQueue] spawning worker: ${workerPath} job=${jobId} db=${workerDbUrl}`);

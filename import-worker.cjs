@@ -9,7 +9,8 @@ const SCRYFALL_MIN_INTERVAL = 100;
 
 async function main() {
   const args = JSON.parse(process.argv[2]);
-  const { jobId, shop, accessToken, setCode, createAsActive, genericDescription, lang, cardIds, cardSelections } = args;
+  const { jobId, shop, accessToken, setCode, createAsActive, genericDescription, lang, uiLang, cardIds, cardSelections } = args;
+  const uiLanguage = uiLang === 'en' ? 'en' : 'es';
   const langFilter = lang || 'en';
   const allowedCardIds = Array.isArray(cardIds) && cardIds.length > 0 ? new Set(cardIds.map(String)) : null;
   // Excel import selects a specific finish per card. Map scryfall_id -> Set of foil booleans.
@@ -263,6 +264,48 @@ async function main() {
       }
     }
 
+    // --- Bilingual product description (used when no custom description is set) ---
+    function buildCardDescription(card, language) {
+      const isEn = language === 'en';
+      const t = isEn
+        ? { mana: 'Mana cost', type: 'Type', rarity: 'Rarity', color: 'Color', artist: 'Artist', pt: 'Power/Toughness', language: 'Language', edition: 'Edition', collector: 'Collector number', keywords: 'Keywords', extras: 'Extras' }
+        : { mana: 'Coste de maná', type: 'Tipo', rarity: 'Rareza', color: 'Color', artist: 'Artista', pt: 'Fuerza/Resistencia', language: 'Idioma', edition: 'Edición', collector: 'Nº de colección', keywords: 'Palabras clave', extras: 'Extras' };
+      const rarityMap = isEn
+        ? { common: 'Common', uncommon: 'Uncommon', rare: 'Rare', mythic: 'Mythic', special: 'Special', bonus: 'Bonus' }
+        : { common: 'Común', uncommon: 'Infrecuente', rare: 'Rara', mythic: 'Mítica', special: 'Especial', bonus: 'Bonus' };
+      const langMap = isEn
+        ? { en: 'English', es: 'Spanish', fr: 'French', de: 'German', it: 'Italian', pt: 'Portuguese', ja: 'Japanese', ko: 'Korean', ru: 'Russian', zhs: 'Chinese (simplified)', zht: 'Chinese (traditional)' }
+        : { en: 'Inglés', es: 'Español', fr: 'Francés', de: 'Alemán', it: 'Italiano', pt: 'Portugués', ja: 'Japonés', ko: 'Coreano', ru: 'Ruso', zhs: 'Chino (simplificado)', zht: 'Chino (tradicional)' };
+      const colorMap = isEn
+        ? { W: 'White', U: 'Blue', B: 'Black', R: 'Red', G: 'Green' }
+        : { W: 'Blanco', U: 'Azul', B: 'Negro', R: 'Rojo', G: 'Verde' };
+
+      const lines = [];
+      if (card.manaCost) {
+        lines.push(`**${t.mana}:** ${card.manaCost}${card.cmc != null ? ` (${card.cmc})` : ''}`);
+      }
+      if (card.typeLine) lines.push(`**${t.type}:** ${card.typeLine}`);
+      if (card.rarity) lines.push(`**${t.rarity}:** ${rarityMap[card.rarity] || card.rarity}`);
+      const colors = (card.colors || []).map((c) => colorMap[c] || c).join(', ');
+      if (colors) lines.push(`**${t.color}:** ${colors}`);
+      if (card.artist) lines.push(`**${t.artist}:** ${card.artist}`);
+      if (card.power || card.toughness) {
+        lines.push(`**${t.pt}:** ${card.power || '-'} / ${card.toughness || '-'}`);
+      }
+      if (card.oracleText) lines.push('', card.oracleText);
+      lines.push('', '---');
+      if (card.set_name) lines.push(`**${t.edition}:** ${card.set_name} (${(card.setCode || '').toUpperCase()})`);
+      if (card.collectorNumber) lines.push(`**${t.collector}:** ${card.collectorNumber}`);
+      if (card.lang) lines.push(`**${t.language}:** ${langMap[card.lang] || card.lang}`);
+      if ((card.keywords || []).length > 0) lines.push(`**${t.keywords}:** ${card.keywords.join(', ')}`);
+      const extras = [];
+      if (card.fullArt) extras.push('Full art');
+      if (card.textless) extras.push('Textless');
+      if (card.promo) extras.push('Promo');
+      if (extras.length > 0) lines.push(`**${t.extras}:** ${extras.join(', ')}`);
+      return lines.join('\n');
+    }
+
     // --- Build product input ---
     function translateCardType(typeLine) {
       const main = (typeLine || '').split(/\s*[—\-]\s*/)[0].trim();
@@ -417,7 +460,6 @@ async function main() {
     let scryfallEmpty = false;
 
     const descriptionHtml = genericDescription || '';
-
     // In whitelist mode (Excel import) the total is the number of selected variants,
     // not Scryfall's inflated total_cards (which counts every language/finish print).
     if (whitelistMode) {
@@ -463,7 +505,7 @@ async function main() {
 
           const input = {
             title,
-            descriptionHtml,
+            descriptionHtml: descriptionHtml || buildCardDescription(card, uiLanguage),
             vendor: '',
             productType: 'singlemtg',
             category: 'gid://shopify/TaxonomyCategory/tg-2-7',

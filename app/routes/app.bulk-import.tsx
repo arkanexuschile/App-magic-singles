@@ -177,6 +177,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         setCode: group.setCode,
         createAsActive,
         lang: "all",
+        uiLang: lang,
         cardSelections: group.cardSelections,
         adminGraphql: admin.graphql,
         shop: session.shop,

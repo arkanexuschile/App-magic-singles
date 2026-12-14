@@ -108,6 +108,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 
 export const action = async ({ request }: ActionFunctionArgs) => {
   const { admin, session } = await authenticate.admin(request);
+  const lang = detectLanguage(request);
   const formData = await request.formData();
   const intent = formData.get("intent") as string;
 
@@ -136,6 +137,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     setCode,
     createAsActive,
     lang: langFilter,
+    uiLang: lang,
     adminGraphql: admin.graphql,
     shop: session.shop,
     accessToken,

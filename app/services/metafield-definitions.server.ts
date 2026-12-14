@@ -78,12 +78,39 @@ function toDefinitionInput(spec: MetafieldDefinitionSpec): Record<string, unknow
   return input;
 }
 
+const DEFINITION_NAMES_EN: Record<string, string> = {
+  collector_number: "Collector number",
+  artist: "Artist",
+  coste_de_mana_convertido: "Converted mana cost",
+  "single-color": "Color",
+  rarity: "Rarity",
+  formato: "Format",
+  idioma: "Language",
+  power: "Power",
+  toughness: "Toughness",
+  keywords: "Keywords",
+  released_at: "Release date",
+  edicion: "Edition",
+  objeto: "Object",
+};
+
+function localizedDefinitions(lang: "es" | "en"): MetafieldDefinitionSpec[] {
+  if (lang === "es") {
+    return PRODUCT_METAFIELD_DEFINITIONS;
+  }
+  return PRODUCT_METAFIELD_DEFINITIONS.map((spec) => ({
+    ...spec,
+    name: DEFINITION_NAMES_EN[spec.key] ?? spec.name,
+  }));
+}
+
 /**
  * Ensures every product metafield definition used by the app exists in the shop.
  * Idempotent: queries existing definitions and only creates the missing ones.
  */
 export async function ensureProductMetafieldDefinitions(
   adminGraphql: AdminGraphql,
+  lang: "es" | "en" = (process.env.DEFAULT_LOCALE === "en" ? "en" : "es"),
 ): Promise<{ created: number; existing: number }> {
   const existingKeys = new Set<string>();
   let cursor: string | null = null;
@@ -117,7 +144,7 @@ export async function ensureProductMetafieldDefinitions(
   } while (cursor);
 
   let created = 0;
-  for (const spec of PRODUCT_METAFIELD_DEFINITIONS) {
+  for (const spec of localizedDefinitions(lang)) {
     if (existingKeys.has(`${spec.namespace}.${spec.key}`)) {
       continue;
     }

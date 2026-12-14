@@ -2,6 +2,7 @@ import type { LoaderFunctionArgs } from "@remix-run/node";
 import { authenticate } from "../shopify.server";
 import { listScryfallSets } from "../services/set-importer.server";
 import { fetchAllCards, buildCatalogBuffer } from "../services/bulk-import.server";
+import { detectLanguage } from "../utils/i18n";
 
 function decodeSetCodes(encoded: string): string[] {
   return encoded.split(",").map((s) => s.trim()).filter(Boolean);
@@ -51,9 +52,17 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     }
   }
 
-  const buffer = buildCatalogBuffer(cards);
+  const lang = detectLanguage(request);
+  const buffer = buildCatalogBuffer(cards, lang);
   const fileSuffix = new Date().toISOString().slice(0, 10);
-  const fileName = all ? `catalogo-todas-ediciones-${fileSuffix}.xlsx` : `catalogo-singles-${fileSuffix}.xlsx`;
+  const isEn = lang === "en";
+  const fileName = all
+    ? isEn
+      ? `all-editions-catalog-${fileSuffix}.xlsx`
+      : `catalogo-todas-ediciones-${fileSuffix}.xlsx`
+    : isEn
+      ? `singles-catalog-${fileSuffix}.xlsx`
+      : `catalogo-singles-${fileSuffix}.xlsx`;
 
   const headers: Record<string, string> = {
     "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
