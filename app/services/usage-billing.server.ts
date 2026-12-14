@@ -49,10 +49,17 @@ const SUBSCRIPTION_QUERY = `#graphql
   }
 `;
 
-const COUNT_QUERY = `#graphql
-  query StockedVariantsCount($query: String) {
-    productVariantsCount(query: $query) {
-      count
+const COUNT_PAGE_QUERY = `#graphql
+  query StockedVariantsPage($first: Int!, $after: String, $query: String) {
+    productVariants(first: $first, after: $after, query: $query) {
+      edges {
+        cursor
+        node { id }
+      }
+      pageInfo {
+        hasNextPage
+        endCursor
+      }
     }
   }
 `;
@@ -135,20 +142,42 @@ export async function fetchUsageSubscription(
 /**
  * Number of product variants with stock (inventory_quantity > 0). Foil and
  * non-foil are separate variants and therefore separate SKUs.
+ *
+ * `productVariantsCount` does not support the `inventory_quantity` filter, so we
+ * page through `productVariants` with that filter instead.
  */
 export async function countStockedVariants(
   adminGraphql: AdminGraphqlClient["graphql"],
 ): Promise<number> {
-  const data = await runGraphql<{ productVariantsCount?: { count: number } }>(
-    adminGraphql,
-    COUNT_QUERY,
-    { query: "inventory_quantity:>0" },
-  );
-  const count = data.productVariantsCount?.count;
-  if (typeof count !== "number") {
-    throw new Error("[usage-billing] productVariantsCount returned no count");
+  const pageSize = 250;
+  const maxPages = 1000; // safety valve: 250k variants
+  let count = 0;
+  let after: string | null = null;
+
+  for (let page = 0; page < maxPages; page += 1) {
+    const data = await runGraphql<{
+      productVariants?: {
+        edges: Array<{ cursor: string }>;
+        pageInfo: { hasNextPage: boolean; endCursor: string | null };
+      };
+    }>(adminGraphql, COUNT_PAGE_QUERY, {
+      first: pageSize,
+      after,
+      query: "inventory_quantity:>0",
+    });
+
+    const connection = data.productVariants;
+    if (!connection) {
+      throw new Error("[usage-billing] productVariants query returned no data");
+    }
+    count += connection.edges.length;
+    if (!connection.pageInfo.hasNextPage || !connection.pageInfo.endCursor) {
+      return count;
+    }
+    after = connection.pageInfo.endCursor;
   }
-  return count;
+
+  throw new Error("[usage-billing] stock count exceeded the page limit");
 }
 
 export function computeBlocks(skuCount: number): number {
