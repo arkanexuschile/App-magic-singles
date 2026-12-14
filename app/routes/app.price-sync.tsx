@@ -566,6 +566,30 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         0,
         MINIMUM_PRICE_MAX,
       );
+      const conditionPercentLp = sanitizeNumericInput(
+        formData.get("conditionPercentLp"),
+        currentConfig.conditionPercentLp ?? 90,
+        0,
+        500,
+      );
+      const conditionPercentMp = sanitizeNumericInput(
+        formData.get("conditionPercentMp"),
+        currentConfig.conditionPercentMp ?? 75,
+        0,
+        500,
+      );
+      const conditionPercentHp = sanitizeNumericInput(
+        formData.get("conditionPercentHp"),
+        currentConfig.conditionPercentHp ?? 60,
+        0,
+        500,
+      );
+      const conditionPercentDmg = sanitizeNumericInput(
+        formData.get("conditionPercentDmg"),
+        currentConfig.conditionPercentDmg ?? 45,
+        0,
+        500,
+      );
       const suspiciousPriceAlertThresholdPercent = sanitizeNumericInput(
         formData.get("suspiciousPriceAlertThresholdPercent"),
         currentConfig.suspiciousPriceAlertThresholdPercent ?? 50,
@@ -674,6 +698,10 @@ export const action = async ({ request }: ActionFunctionArgs) => {
           minimumPrice,
           disableSuspiciousPriceAlert,
           suspiciousPriceAlertThresholdPercent,
+          conditionPercentLp,
+          conditionPercentMp,
+          conditionPercentHp,
+          conditionPercentDmg,
           scryfallMetafieldNs,
           scryfallMetafieldKey,
           nextRunAt: nextRunAtForSave,
@@ -700,6 +728,10 @@ export const action = async ({ request }: ActionFunctionArgs) => {
           minimumPrice,
           disableSuspiciousPriceAlert,
           suspiciousPriceAlertThresholdPercent,
+          conditionPercentLp,
+          conditionPercentMp,
+          conditionPercentHp,
+          conditionPercentDmg,
           scryfallMetafieldNs,
           scryfallMetafieldKey,
           nextRunAt: nextRunAtForSave,
@@ -914,6 +946,7 @@ export default function PriceSyncPage() {
   const revalidator = useRevalidator();
   const submit = useSubmit();
   const t = i18n[lang];
+  const isEs = lang === "es";
   const actionData = useActionData<ActionData>();
   const productSearchFetcher = useFetcher<ActionData>();
   const shopify = useAppBridge();
@@ -974,6 +1007,18 @@ export default function PriceSyncPage() {
     String(config.priceAdjustmentFixed ?? 0),
   );
   const [minimumPrice, setMinimumPrice] = useState(String(config.minimumPrice ?? 0));
+  const [conditionPercentLp, setConditionPercentLp] = useState(
+    String(config.conditionPercentLp ?? 90),
+  );
+  const [conditionPercentMp, setConditionPercentMp] = useState(
+    String(config.conditionPercentMp ?? 75),
+  );
+  const [conditionPercentHp, setConditionPercentHp] = useState(
+    String(config.conditionPercentHp ?? 60),
+  );
+  const [conditionPercentDmg, setConditionPercentDmg] = useState(
+    String(config.conditionPercentDmg ?? 45),
+  );
   const [syncImage, setSyncImage] = useState(config.syncImage);
   const [disableSuspiciousPriceAlert, setDisableSuspiciousPriceAlert] = useState(
     config.disableSuspiciousPriceAlert ?? false,
@@ -1819,6 +1864,68 @@ export default function PriceSyncPage() {
                   <Text as="p" variant="bodySm" tone="subdued">
                     {t.priceAdjustmentHint}
                   </Text>
+                  <BlockStack gap="200">
+                    <Text as="h4" variant="headingSm">
+                      {isEs ? "Precio por condición de la carta" : "Price by card condition"}
+                    </Text>
+                    <Text as="p" variant="bodySm" tone="subdued">
+                      {isEs
+                        ? "El precio de cada condición se calcula sobre el precio Near Mint (NM). NM queda siempre en 100 %."
+                        : "Each condition price is calculated from the Near Mint (NM) price. NM always stays at 100%."}
+                    </Text>
+                    <InlineGrid columns={{ xs: 2, md: 5 }} gap="300">
+                      <TextField
+                        label={isEs ? "NM (base)" : "NM (base)"}
+                        value="100"
+                        disabled
+                        autoComplete="off"
+                      />
+                      <TextField
+                        label="LP %"
+                        name="conditionPercentLp"
+                        type="number"
+                        autoComplete="off"
+                        value={conditionPercentLp}
+                        onChange={setConditionPercentLp}
+                        step={0.01}
+                        min={0}
+                        max={500}
+                      />
+                      <TextField
+                        label="MP %"
+                        name="conditionPercentMp"
+                        type="number"
+                        autoComplete="off"
+                        value={conditionPercentMp}
+                        onChange={setConditionPercentMp}
+                        step={0.01}
+                        min={0}
+                        max={500}
+                      />
+                      <TextField
+                        label="HP %"
+                        name="conditionPercentHp"
+                        type="number"
+                        autoComplete="off"
+                        value={conditionPercentHp}
+                        onChange={setConditionPercentHp}
+                        step={0.01}
+                        min={0}
+                        max={500}
+                      />
+                      <TextField
+                        label="DMG %"
+                        name="conditionPercentDmg"
+                        type="number"
+                        autoComplete="off"
+                        value={conditionPercentDmg}
+                        onChange={setConditionPercentDmg}
+                        step={0.01}
+                        min={0}
+                        max={500}
+                      />
+                    </InlineGrid>
+                  </BlockStack>
                   <BlockStack gap="300">
                     <BlockStack gap="100">
                       <Checkbox

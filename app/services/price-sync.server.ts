@@ -40,6 +40,10 @@ export type SyncPreferences = {
   minimumPrice: number;
   disableSuspiciousPriceAlert: boolean;
   suspiciousPriceAlertThresholdPercent: number;
+  conditionPercentLp: number;
+  conditionPercentMp: number;
+  conditionPercentHp: number;
+  conditionPercentDmg: number;
   scryfallMetafieldNs: string;
   scryfallMetafieldKey: string;
   syncImage: boolean;
