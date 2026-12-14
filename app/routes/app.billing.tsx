@@ -16,7 +16,6 @@ import {
 import { authenticate, isBillingEnabled } from "../shopify.server";
 import type { BillingPlanInfo } from "../shopify.server";
 import {
-  BILLING_FOUNDER_SLOTS,
   cancelActiveSubscription,
   getBillingStatus,
   isKnownPlan,
@@ -157,8 +156,8 @@ export default function BillingPage() {
                 {founderAvailable && founderMonthlyPlan && (
                   <Banner tone="info">
                     {isEs
-                      ? `Titanes de Urza: quedan ${status.founderSlotsLeft} de ${BILLING_FOUNDER_SLOTS} cupos con precio de fundador (${founderMonthlyPlan.currencyCode} ${founderMonthlyPlan.amount}/mes y ${founderMonthlyPlan.extraBlockAmount} por bloque extra).`
-                      : `Titanes de Urza: ${status.founderSlotsLeft} of ${BILLING_FOUNDER_SLOTS} founder slots left (${founderMonthlyPlan.currencyCode} ${founderMonthlyPlan.amount}/month and ${founderMonthlyPlan.extraBlockAmount} per extra block).`}
+                      ? `Titanes de Urza: quedan ${status.founderSlotsLeft} de ${status.founderSlotsTotal} cupos con precio de fundador (${founderMonthlyPlan.currencyCode} ${founderMonthlyPlan.amount}/mes y ${founderMonthlyPlan.extraBlockAmount} por bloque extra).`
+                      : `Titanes de Urza: ${status.founderSlotsLeft} of ${status.founderSlotsTotal} founder slots left (${founderMonthlyPlan.currencyCode} ${founderMonthlyPlan.amount}/month and ${founderMonthlyPlan.extraBlockAmount} per extra block).`}
                   </Banner>
                 )}
                 <BlockStack gap="300">

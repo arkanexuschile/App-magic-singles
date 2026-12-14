@@ -72,6 +72,7 @@ export type BillingStatus = {
   subscriptionId: string | null;
   plans: BillingPlanInfo[];
   founderSlotsLeft: number;
+  founderSlotsTotal: number;
   hasFounderSlot: boolean;
 };
 
@@ -164,6 +165,7 @@ export async function getBillingStatus(request: Request): Promise<BillingStatus>
     subscriptionId: subscription?.id ?? null,
     plans: getBillingPlans(),
     founderSlotsLeft: Math.max(0, BILLING_FOUNDER_SLOTS - usedSlots),
+    founderSlotsTotal: BILLING_FOUNDER_SLOTS,
     hasFounderSlot: shopHasSlot,
   };
 }
