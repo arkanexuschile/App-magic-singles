@@ -950,7 +950,6 @@ export default function PriceSyncPage() {
   const actionData = useActionData<ActionData>();
   const productSearchFetcher = useFetcher<ActionData>();
   const shopify = useAppBridge();
-  const isEs = lang === "es";
   const [enabled, setEnabled] = useState(config.enabled);
   const [dailyTime, setDailyTime] = useState(
     isHourlyFrequencyToken(config.dailyTime) ||
