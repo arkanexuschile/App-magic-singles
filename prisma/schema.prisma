@@ -247,3 +247,21 @@ model FounderSlot {
 
   @@index([createdAt])
 }
+
+/// Monthly usage snapshot for usage-based billing (10,000 SKUs with stock per block).
+model UsageSnapshot {
+  id            String   @id @default(cuid())
+  shop          String
+  periodKey     String
+  skuCount      Int      @default(0)
+  blocks        Int      @default(1)
+  chargedAmount Float    @default(0)
+  dueAmount     Float    @default(0)
+  capReached    Boolean  @default(false)
+  checkedAt     DateTime @default(now())
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@unique([shop, periodKey])
+  @@index([shop])
+}

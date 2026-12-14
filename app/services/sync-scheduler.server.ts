@@ -16,8 +16,12 @@ import {
   startSyncRunHistory,
   updateSyncRunHistoryProgress,
 } from "./sync-run-history.server";
+import { syncUsageForShop } from "./usage-billing.server";
+import { isBillingEnabled } from "../shopify.server";
 
 const CHECK_INTERVAL_MS = 60_000;
+const USAGE_BILLING_INTERVAL_MS = 6 * 60 * 60 * 1000;
+let lastUsageBillingRunAt = 0;
 const RUN_LOCK_STALE_MS = 30 * 60 * 1000;
 const ORPHAN_RUNNING_GRACE_MS = 2 * CHECK_INTERVAL_MS;
 const SCHEDULER_LOG_PREFIX = "[product-sync-scheduler]";
@@ -1892,6 +1896,42 @@ async function runManualSyncForShop(
   }
 }
 
+async function runUsageBillingTick(): Promise<void> {
+  const sessions = await db.session.findMany({
+    where: { isOnline: false },
+    select: { shop: true },
+    distinct: ["shop"],
+  });
+  const shops = sessions.slice(0, 50).map((session) => session.shop);
+  if (shops.length === 0) {
+    return;
+  }
+  logScheduler("usage billing tick start", { shops: shops.length });
+  for (const shop of shops) {
+    try {
+      const ensured = await resolveValidOfflineAccessTokenForShop({
+        shop,
+        runKind: "scheduled",
+      });
+      if (!ensured.ok || !ensured.accessToken) {
+        logScheduler("usage billing skipped", {
+          shop,
+          message: ensured.message ?? "no offline token",
+        });
+        continue;
+      }
+      const result = await syncUsageForShop({ shop, accessToken: ensured.accessToken });
+      logScheduler("usage billing synced", { shop, result });
+    } catch (error) {
+      logScheduler("usage billing failed", {
+        shop,
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+  logScheduler("usage billing tick end", { shops: shops.length });
+}
+
 export async function runSchedulerTickOnce(params?: {
   trigger?: "http" | "interval" | "manual";
 }): Promise<{
@@ -1932,6 +1972,15 @@ export async function runSchedulerTickOnce(params?: {
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     logScheduler("tick cardkingdom cache failed", { message });
+  }
+  try {
+    if (isBillingEnabled() && Date.now() - lastUsageBillingRunAt > USAGE_BILLING_INTERVAL_MS) {
+      lastUsageBillingRunAt = Date.now();
+      await runUsageBillingTick();
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    logScheduler("usage billing tick failed", { message });
   }
   const due = await db.syncConfiguration.findMany({
     where: {

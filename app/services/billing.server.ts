@@ -13,6 +13,9 @@ import {
 } from "../shopify.server";
 import type { BillingPlanInfo } from "../shopify.server";
 import db from "../db.server";
+import { getBillingPlanByKey } from "../shopify.server";
+import { getUsageSnapshotForShop, fetchUsageSubscription, isUsageBlocked } from "./usage-billing.server";
+import type { UsageSnapshotView } from "./usage-billing.server";
 
 export {
   FOUNDER_ANNUAL_PLAN,
@@ -58,6 +61,10 @@ type BillingApi = {
     isTest?: boolean;
     prorate?: boolean;
   }) => Promise<unknown>;
+  updateUsageCappedAmount: (options: {
+    subscriptionLineItemId: string;
+    cappedAmount: { amount: number; currencyCode: string };
+  }) => Promise<never>;
 };
 
 function asBillingApi(billing: unknown): BillingApi {
@@ -74,6 +81,7 @@ export type BillingStatus = {
   founderSlotsLeft: number;
   founderSlotsTotal: number;
   hasFounderSlot: boolean;
+  usage: UsageSnapshotView | null;
 };
 
 export function isKnownPlan(plan: string | null | undefined): plan is string {
@@ -123,7 +131,7 @@ export async function requireActiveSubscription(request: Request): Promise<void>
   if (!isBillingEnabled()) {
     return;
   }
-  const { billing } = await authenticate.admin(request);
+  const { billing, session } = await authenticate.admin(request);
   await asBillingApi(billing).require({
     plans: ALL_PLANS,
     isTest: isBillingTestMode(),
@@ -135,6 +143,13 @@ export async function requireActiveSubscription(request: Request): Promise<void>
       throw redirect(`/app/billing${url.search}`);
     },
   });
+
+  // Hard stop: the merchant exceeded the approved usage cap and has not
+  // approved a higher one, so we pause syncing and new imports.
+  if (await isUsageBlocked(session.shop)) {
+    const url = new URL(request.url);
+    throw redirect(`/app/billing${url.search}`);
+  }
 }
 
 /**
@@ -156,6 +171,7 @@ export async function getBillingStatus(request: Request): Promise<BillingStatus>
     countFounderSlots(),
     hasFounderSlot(session.shop),
   ]);
+  const usage = await getUsageSnapshotForShop(session.shop);
 
   return {
     hasActivePayment,
@@ -167,6 +183,7 @@ export async function getBillingStatus(request: Request): Promise<BillingStatus>
     founderSlotsLeft: Math.max(0, BILLING_FOUNDER_SLOTS - usedSlots),
     founderSlotsTotal: BILLING_FOUNDER_SLOTS,
     hasFounderSlot: shopHasSlot,
+    usage,
   };
 }
 
@@ -207,4 +224,27 @@ export async function cancelActiveSubscription(request: Request): Promise<boolea
     prorate: true,
   });
   return true;
+}
+
+/**
+ * Asks Shopify to raise the usage cap by one more block. Shopify shows the
+ * merchant an approval screen, so this always redirects (never returns).
+ */
+export async function requestCapIncrease(request: Request): Promise<never> {
+  const { billing, admin } = await authenticate.admin(request);
+  const subscription = await fetchUsageSubscription(admin.graphql);
+  if (!subscription) {
+    throw new Response("No usage subscription", { status: 400 });
+  }
+  const plan = getBillingPlanByKey(subscription.planName);
+  const increment = plan?.extraBlockAmount ?? subscription.capAmount;
+  const nextCap = Math.round((subscription.capAmount + increment) * 100) / 100;
+
+  return asBillingApi(billing).updateUsageCappedAmount({
+    subscriptionLineItemId: subscription.lineItemId,
+    cappedAmount: {
+      amount: nextCap,
+      currencyCode: subscription.currencyCode,
+    },
+  });
 }

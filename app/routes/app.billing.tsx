@@ -19,6 +19,7 @@ import {
   cancelActiveSubscription,
   getBillingStatus,
   isKnownPlan,
+  requestCapIncrease,
   requestPlan,
 } from "../services/billing.server";
 import { detectLanguage } from "../utils/i18n";
@@ -50,6 +51,11 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       );
     }
     await requestPlan(request, requestedPlan);
+    return json({ ok: true });
+  }
+
+  if (intent === "raise_cap") {
+    await requestCapIncrease(request);
     return json({ ok: true });
   }
 
@@ -142,6 +148,44 @@ export default function BillingPage() {
                 )}
               </BlockStack>
             </Card>
+
+            {status.usage && (
+              <Card>
+                <BlockStack gap="200">
+                  <Text as="h2" variant="headingMd">
+                    {isEs ? "Uso del período" : "Usage this period"}
+                  </Text>
+                  <Text as="p" variant="bodyMd">
+                    {isEs
+                      ? `${status.usage.skuCount.toLocaleString("es-CL")} SKUs con stock · ${status.usage.blocks} bloque(s) de 10.000`
+                      : `${status.usage.skuCount.toLocaleString("en-US")} SKUs with stock · ${status.usage.blocks} block(s) of 10,000`}
+                  </Text>
+                  <Text as="p" variant="bodySm" tone="subdued">
+                    {isEs
+                      ? `Uso facturado en el ciclo: ${status.usage.chargedAmount}. Estimado según el stock actual: ${status.usage.dueAmount}.`
+                      : `Charged this cycle: ${status.usage.chargedAmount}. Estimated from current stock: ${status.usage.dueAmount}.`}
+                  </Text>
+                  {status.usage.capReached && (
+                    <>
+                      <Banner
+                        tone="critical"
+                        title={isEs ? "Tope de cobro alcanzado" : "Usage cap reached"}
+                      >
+                        {isEs
+                          ? "Autoriza un bloque más para seguir sincronizando e importando ediciones nuevas."
+                          : "Approve one more block to keep syncing and importing new editions."}
+                      </Banner>
+                      <Form method="post">
+                        <input type="hidden" name="intent" value="raise_cap" />
+                        <Button submit variant="primary" loading={busy} disabled={busy}>
+                          {isEs ? "Autorizar un bloque más" : "Approve one more block"}
+                        </Button>
+                      </Form>
+                    </>
+                  )}
+                </BlockStack>
+              </Card>
+            )}
 
             <Card>
               <BlockStack gap="300">
