@@ -20,6 +20,15 @@ export function normalizeAppLanguage(value: string | null | undefined): AppLangu
 
 export function detectLanguage(request: Request): AppLanguage {
   const url = new URL(request.url);
+
+  // Shopify appends the admin UI locale to every embedded request (e.g. ?locale=en).
+  // It reflects the language the merchant is using in the Shopify admin, so it
+  // must win over the browser's Accept-Language header.
+  const shopifyLocale = normalizeAppLanguage(url.searchParams.get("locale"));
+  if (shopifyLocale) {
+    return shopifyLocale;
+  }
+
   const queryLang = normalizeAppLanguage(url.searchParams.get("lang"));
   if (queryLang) {
     return queryLang;

@@ -35,13 +35,17 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 
 export const action = async ({ request }: ActionFunctionArgs) => {
   await authenticate.admin(request);
+  const isEs = detectLanguage(request) === "es";
   const formData = await request.formData();
   const intent = String(formData.get("intent") || "");
   const requestedPlan = String(formData.get("plan") || "");
 
   if (intent === "subscribe" || intent === "change") {
     if (!isKnownPlan(requestedPlan)) {
-      return json({ ok: false, error: "Plan inválido" }, { status: 400 });
+      return json(
+        { ok: false, error: isEs ? "Plan inválido" : "Invalid plan" },
+        { status: 400 },
+      );
     }
     // Replacing an existing subscription requires a replacement behavior so
     // Shopify prorates the unused time and records the new charge instead of
@@ -53,12 +57,18 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   if (intent === "cancel") {
     const cancelled = await cancelActiveSubscription(request);
     if (!cancelled) {
-      return json({ ok: false, error: "No active subscription" }, { status: 400 });
+      return json(
+        { ok: false, error: isEs ? "No hay suscripción activa" : "No active subscription" },
+        { status: 400 },
+      );
     }
     return json({ ok: true, cancelled: true });
   }
 
-  return json({ ok: false, error: "Unknown intent" }, { status: 400 });
+  return json(
+    { ok: false, error: isEs ? "Acción no válida" : "Invalid action" },
+    { status: 400 },
+  );
 };
 
 function planTitle(plan: BillingPlanInfo, isEs: boolean): string {

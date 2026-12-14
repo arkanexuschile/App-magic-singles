@@ -226,7 +226,7 @@ export function parseImportBuffer(buffer: ArrayBuffer): ExportGroup[] {
     const stockCol = header.indexOf("cantidad");
 
     if (setCol < 0 || idCol < 0) {
-      throw new Error("El Excel debe tener las columnas set_code y scryfall_id.");
+      throw new Error("MISSING_COLUMNS");
     }
 
     const isMarked = (value: unknown): boolean => {

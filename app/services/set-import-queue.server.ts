@@ -53,7 +53,7 @@ export async function recoverStaleImportJobs(): Promise<number> {
     where: { status: { in: ["queued", "running"] } },
     data: {
       status: "failed",
-      message: "El proceso de dev se reinició; la importación quedó interrumpida. Vuelve a importar el set.",
+      message: "The dev process restarted and the import was interrupted. Please import the set again.",
       finishedAt: new Date(),
     },
   });
@@ -140,12 +140,12 @@ export async function enqueueSetImport(params: {
     if (active.status === "queued" && ageMs > 5 * 60 * 1000) {
       await db.setImportJob.update({
         where: { id: active.id },
-        data: { status: "failed", message: "Importación atascada (reinicio automático)", finishedAt: new Date() },
+        data: { status: "failed", message: "Import stuck (automatic restart)", finishedAt: new Date() },
       });
     } else if (active.status === "running" && ageMs > 10 * 60 * 1000) {
       await db.setImportJob.update({
         where: { id: active.id },
-        data: { status: "failed", message: "Importación excedió tiempo límite", finishedAt: new Date() },
+        data: { status: "failed", message: "Import exceeded the time limit", finishedAt: new Date() },
       });
     } else {
       return { job: serializeJob(active), alreadyRunning: true };
@@ -251,7 +251,7 @@ async function runJobInBackgroundInner(params: {
       where: { id: jobId },
       data: {
         status: "failed",
-        message: `No se pudieron crear las definiciones de metafields: ${error instanceof Error ? error.message : String(error)}`,
+        message: `Could not create the metafield definitions: ${error instanceof Error ? error.message : String(error)}`,
         finishedAt: new Date(),
       },
     });

@@ -109,6 +109,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 
 export const action = async ({ request }: ActionFunctionArgs) => {
   const { admin, session } = await authenticate.admin(request);
+  const lang = detectLanguage(request);
+  const isEs = lang === "es";
   const formData = await request.formData();
   const intent = formData.get("intent") as string;
 
@@ -127,17 +129,42 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   if (intent === "import") {
     const file = formData.get("file") as File | null;
     if (!file) {
-      return json({ error: "No se seleccionó ningún archivo." }, { status: 400 });
+      return json(
+        {
+          error: isEs
+            ? "No se seleccionó ningún archivo."
+            : "No file was selected.",
+        },
+        { status: 400 },
+      );
     }
     const buffer = await file.arrayBuffer();
     let groups;
     try {
       groups = parseImportBuffer(buffer);
     } catch (e) {
-      return json({ error: (e as Error).message }, { status: 400 });
+      const message = (e as Error).message;
+      return json(
+        {
+          error:
+            message === "MISSING_COLUMNS"
+              ? isEs
+                ? "El Excel debe tener las columnas set_code y scryfall_id."
+                : "The Excel file must include the set_code and scryfall_id columns."
+              : message,
+        },
+        { status: 400 },
+      );
     }
     if (groups.length === 0) {
-      return json({ error: "El Excel no tiene cartas marcadas en la columna INCLUIR." }, { status: 400 });
+      return json(
+        {
+          error: isEs
+            ? "El Excel no tiene cartas marcadas en la columna INCLUIR."
+            : "The Excel file has no cards marked in the INCLUIR column.",
+        },
+        { status: 400 },
+      );
     }
 
     const enqueued: Array<{ setCode: string; total: number }> = [];
@@ -163,7 +190,10 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     return json({ enqueued });
   }
 
-  return json({ error: "Acción no válida." }, { status: 400 });
+  return json(
+    { error: isEs ? "Acción no válida." : "Invalid action." },
+    { status: 400 },
+  );
 };
 
 function jobStatusBadge(job: SetImportJobView) {
