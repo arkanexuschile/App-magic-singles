@@ -590,6 +590,12 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         0,
         500,
       );
+      const conditionPricingModeRaw = String(
+        formData.get("conditionPricingMode") ?? currentConfig.conditionPricingMode ?? "percent",
+      );
+      const conditionPricingMode = ["percent", "manual", "off"].includes(conditionPricingModeRaw)
+        ? conditionPricingModeRaw
+        : currentConfig.conditionPricingMode ?? "percent";
       const suspiciousPriceAlertThresholdPercent = sanitizeNumericInput(
         formData.get("suspiciousPriceAlertThresholdPercent"),
         currentConfig.suspiciousPriceAlertThresholdPercent ?? 50,
@@ -702,6 +708,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
           conditionPercentMp,
           conditionPercentHp,
           conditionPercentDmg,
+          conditionPricingMode,
           scryfallMetafieldNs,
           scryfallMetafieldKey,
           nextRunAt: nextRunAtForSave,
@@ -732,6 +739,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
           conditionPercentMp,
           conditionPercentHp,
           conditionPercentDmg,
+          conditionPricingMode,
           scryfallMetafieldNs,
           scryfallMetafieldKey,
           nextRunAt: nextRunAtForSave,
@@ -1017,6 +1025,11 @@ export default function PriceSyncPage() {
   );
   const [conditionPercentDmg, setConditionPercentDmg] = useState(
     String(config.conditionPercentDmg ?? 45),
+  );
+  const [conditionPricingMode, setConditionPricingMode] = useState(
+    ["percent", "manual", "off"].includes(config.conditionPricingMode ?? "")
+      ? config.conditionPricingMode
+      : "percent",
   );
   const [syncImage, setSyncImage] = useState(config.syncImage);
   const [disableSuspiciousPriceAlert, setDisableSuspiciousPriceAlert] = useState(
@@ -1869,61 +1882,83 @@ export default function PriceSyncPage() {
                     </Text>
                     <Text as="p" variant="bodySm" tone="subdued">
                       {isEs
-                        ? "El precio de cada condición se calcula sobre el precio Near Mint (NM). NM queda siempre en 100 %."
-                        : "Each condition price is calculated from the Near Mint (NM) price. NM always stays at 100%."}
+                        ? "Elige cómo se calcula el precio de LP, MP, HP y DMG. «Porcentaje» toma el precio Near Mint (NM) y le aplica el %, con NM siempre en 100 %. «Manual» solo sincroniza NM; las demás condiciones las editas en Shopify. «Sin condiciones» crea un solo producto por carta, como hasta ahora."
+                        : "Choose how LP, MP, HP and DMG are priced. \"Percent\" takes the Near Mint (NM) price and applies the %, with NM always at 100%. \"Manual\" only syncs NM; the other conditions you edit in Shopify. \"No conditions\" creates a single product per card, as before."}
                     </Text>
-                    <InlineGrid columns={{ xs: 2, md: 5 }} gap="300">
-                      <TextField
-                        label={isEs ? "NM (base)" : "NM (base)"}
-                        value="100"
-                        disabled
-                        autoComplete="off"
-                      />
-                      <TextField
-                        label="LP %"
-                        name="conditionPercentLp"
-                        type="number"
-                        autoComplete="off"
-                        value={conditionPercentLp}
-                        onChange={setConditionPercentLp}
-                        step={0.01}
-                        min={0}
-                        max={500}
-                      />
-                      <TextField
-                        label="MP %"
-                        name="conditionPercentMp"
-                        type="number"
-                        autoComplete="off"
-                        value={conditionPercentMp}
-                        onChange={setConditionPercentMp}
-                        step={0.01}
-                        min={0}
-                        max={500}
-                      />
-                      <TextField
-                        label="HP %"
-                        name="conditionPercentHp"
-                        type="number"
-                        autoComplete="off"
-                        value={conditionPercentHp}
-                        onChange={setConditionPercentHp}
-                        step={0.01}
-                        min={0}
-                        max={500}
-                      />
-                      <TextField
-                        label="DMG %"
-                        name="conditionPercentDmg"
-                        type="number"
-                        autoComplete="off"
-                        value={conditionPercentDmg}
-                        onChange={setConditionPercentDmg}
-                        step={0.01}
-                        min={0}
-                        max={500}
-                      />
-                    </InlineGrid>
+                    <Select
+                      label={isEs ? "Modo de precio por condición" : "Condition pricing mode"}
+                      name="conditionPricingMode"
+                      options={[
+                        {
+                          label: isEs ? "Porcentaje del precio NM" : "Percentage of the NM price",
+                          value: "percent",
+                        },
+                        {
+                          label: isEs ? "Manual (solo se sincroniza NM)" : "Manual (only NM is synced)",
+                          value: "manual",
+                        },
+                        {
+                          label: isEs ? "Sin condiciones (1 variante)" : "No conditions (single variant)",
+                          value: "off",
+                        },
+                      ]}
+                      value={conditionPricingMode}
+                      onChange={setConditionPricingMode}
+                    />
+                    {conditionPricingMode === "percent" && (
+                      <InlineGrid columns={{ xs: 2, md: 5 }} gap="300">
+                        <TextField
+                          label="NM (base)"
+                          value="100"
+                          disabled
+                          autoComplete="off"
+                        />
+                        <TextField
+                          label="LP %"
+                          name="conditionPercentLp"
+                          type="number"
+                          autoComplete="off"
+                          value={conditionPercentLp}
+                          onChange={setConditionPercentLp}
+                          step={0.01}
+                          min={0}
+                          max={500}
+                        />
+                        <TextField
+                          label="MP %"
+                          name="conditionPercentMp"
+                          type="number"
+                          autoComplete="off"
+                          value={conditionPercentMp}
+                          onChange={setConditionPercentMp}
+                          step={0.01}
+                          min={0}
+                          max={500}
+                        />
+                        <TextField
+                          label="HP %"
+                          name="conditionPercentHp"
+                          type="number"
+                          autoComplete="off"
+                          value={conditionPercentHp}
+                          onChange={setConditionPercentHp}
+                          step={0.01}
+                          min={0}
+                          max={500}
+                        />
+                        <TextField
+                          label="DMG %"
+                          name="conditionPercentDmg"
+                          type="number"
+                          autoComplete="off"
+                          value={conditionPercentDmg}
+                          onChange={setConditionPercentDmg}
+                          step={0.01}
+                          min={0}
+                          max={500}
+                        />
+                      </InlineGrid>
+                    )}
                   </BlockStack>
                   <BlockStack gap="300">
                     <BlockStack gap="100">

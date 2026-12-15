@@ -58,6 +58,7 @@ model SyncConfiguration {
   minimumPrice                            Float     @default(0)
   disableSuspiciousPriceAlert             Boolean   @default(false)
   suspiciousPriceAlertThresholdPercent    Float     @default(50)
+  conditionPricingMode                   String    @default("percent")
   conditionPercentLp                      Float     @default(90)
   conditionPercentMp                      Float     @default(75)
   conditionPercentHp                      Float     @default(60)

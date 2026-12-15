@@ -282,6 +282,13 @@ async function runJobInBackgroundInner(params: {
     cardSelections: hasSelections ? cardSelections : undefined,
     genericDescription: config.genericDescription || "",
     uiLang: params.uiLang ?? process.env.DEFAULT_LOCALE ?? "es",
+    conditionPricing: {
+      mode: config.conditionPricingMode || "percent",
+      lp: config.conditionPercentLp,
+      mp: config.conditionPercentMp,
+      hp: config.conditionPercentHp,
+      dmg: config.conditionPercentDmg,
+    },
   });
 
   console.log(`[SetImportQueue] spawning worker: ${workerPath} job=${jobId} db=${workerDbUrl}`);

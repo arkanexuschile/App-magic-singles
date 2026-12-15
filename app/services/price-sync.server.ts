@@ -40,6 +40,7 @@ export type SyncPreferences = {
   minimumPrice: number;
   disableSuspiciousPriceAlert: boolean;
   suspiciousPriceAlertThresholdPercent: number;
+  conditionPricingMode: string;
   conditionPercentLp: number;
   conditionPercentMp: number;
   conditionPercentHp: number;

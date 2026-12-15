@@ -1,4 +1,4 @@
-// Child process: imports a set into Shopify (no Remix, no framework)
+﻿// Child process: imports a set into Shopify (no Remix, no framework)
 const { PrismaClient } = require('@prisma/client');
 
 const SHOPIFY_API_VERSION = '2026-04';
@@ -11,6 +11,15 @@ async function main() {
   const args = JSON.parse(process.argv[2]);
   const { jobId, shop, accessToken, setCode, createAsActive, genericDescription, lang, uiLang, cardIds, cardSelections } = args;
   const uiLanguage = uiLang === 'en' ? 'en' : 'es';
+  const conditionPricing = args.conditionPricing || { mode: 'off' };
+  const conditionsOn = conditionPricing.mode === 'percent' || conditionPricing.mode === 'manual';
+  const CONDITION_DEFS = [
+    { code: 'NM', name: 'Near Mint', pct: 100 },
+    { code: 'LP', name: 'Lightly Played', pct: Number(conditionPricing.lp) || 90 },
+    { code: 'MP', name: 'Moderately Played', pct: Number(conditionPricing.mp) || 75 },
+    { code: 'HP', name: 'Heavily Played', pct: Number(conditionPricing.hp) || 60 },
+    { code: 'DMG', name: 'Damaged', pct: Number(conditionPricing.dmg) || 45 },
+  ];
   const langFilter = lang || 'en';
   const allowedCardIds = Array.isArray(cardIds) && cardIds.length > 0 ? new Set(cardIds.map(String)) : null;
   // Excel import selects a specific finish per card. Map scryfall_id -> Set of foil booleans.
@@ -496,14 +505,19 @@ async function main() {
           // Stock provided via Excel for this exact variant.
           const variantStock = stockByVariant ? (stockByVariant.get(`${card.id}|${finish.foil ? 1 : 0}`) || 0) : 0;
           // Whitelist mode: this exact variant is already published.
-          if (whitelistMode && existingVariantSkus.has(sku.toLowerCase())) {
+          // With conditions the SKU carries a -NM/-LP/... suffix.
+          if (
+            whitelistMode &&
+            (existingVariantSkus.has(sku.toLowerCase()) ||
+              existingVariantSkus.has(`${sku.toLowerCase()}-nm`))
+          ) {
             await recordExisting(card.id, card.name, sku, finish.foil, variantStock);
             continue;
           }
           const title = buildTitle(card, finish.foil);
           const finishTag = finish.foil ? 'foil' : 'nonfoil';
 
-          const input = {
+          const baseInput = {
             title,
             descriptionHtml: descriptionHtml || buildCardDescription(card, uiLanguage),
             vendor: '',
@@ -515,61 +529,103 @@ async function main() {
             metafields: buildMetafields(card, finish.foil),
           };
 
-          const result = await graphql(
-            `mutation CreateProduct($input: ProductInput!) {
-              productCreate(input: $input) {
-                product { id title }
-                userErrors { field message }
-              }
-            }`,
-            { input }
-          );
+          const basePriceClp = Math.round(finish.price * CLP_RATE);
+          let productId = null;
 
-          const apiErrors = result.errors || [];
-          const userErrors = result.data?.productCreate?.userErrors || [];
-          const productId = result.data?.productCreate?.product?.id;
-
-          if (apiErrors.length > 0 || userErrors.length > 0) {
-            failed++;
-            const msgs = [...apiErrors.map(e => e.message), ...userErrors.map(e => `${e.field}: ${e.message}`)];
-            log(`ERROR ${sku}: ${msgs.join(', ')}`);
-            continue;
+          if (conditionsOn) {
+            const variantsInput = CONDITION_DEFS.map((cond) => ({
+              optionValues: [{ optionName: 'Condición', name: cond.name }],
+              price: String(Math.round((basePriceClp * cond.pct) / 100)),
+              sku: `${sku}-${cond.code}`,
+            }));
+            const input = {
+              ...baseInput,
+              productOptions: [
+                { name: 'Condición', values: CONDITION_DEFS.map((c) => ({ name: c.name })) },
+              ],
+              variants: variantsInput,
+            };
+            const result = await graphql(
+              `mutation SetProduct($input: ProductSetInput!, $synchronous: Boolean!) {
+                productSet(input: $input, synchronous: $synchronous) {
+                  product { id title }
+                  userErrors { field message }
+                }
+              }`,
+              { input, synchronous: true },
+            );
+            const apiErrors = result.errors || [];
+            const userErrors = result.data?.productSet?.userErrors || [];
+            productId = result.data?.productSet?.product?.id;
+            if (apiErrors.length > 0 || userErrors.length > 0) {
+              failed++;
+              const msgs = [...apiErrors.map(e => e.message), ...userErrors.map(e => `${e.field}: ${e.message}`)];
+              log(`ERROR ${sku}: ${msgs.join(', ')}`);
+              continue;
+            }
+          } else {
+            const result = await graphql(
+              `mutation CreateProduct($input: ProductInput!) {
+                productCreate(input: $input) {
+                  product { id title }
+                  userErrors { field message }
+                }
+              }`,
+              { input: baseInput },
+            );
+            const apiErrors = result.errors || [];
+            const userErrors = result.data?.productCreate?.userErrors || [];
+            productId = result.data?.productCreate?.product?.id;
+            if (apiErrors.length > 0 || userErrors.length > 0) {
+              failed++;
+              const msgs = [...apiErrors.map(e => e.message), ...userErrors.map(e => `${e.field}: ${e.message}`)];
+              log(`ERROR ${sku}: ${msgs.join(', ')}`);
+              continue;
+            }
           }
+
           if (!productId) {
             failed++;
             log(`ERROR ${sku}: no product ID returned`);
             continue;
           }
 
-          // Fetch variant ID
+          // Fetch variant IDs. With conditions we keep the Near Mint variant for
+          // price/SKU/inventory handling.
           const variantResult = await graphql(
             `query GetVariant($productId: ID!) {
               product(id: $productId) {
-                variants(first: 1) { edges { node { id inventoryItem { id } } } }
+                variants(first: 10) { edges { node { id sku inventoryItem { id } } } }
               }
             }`,
             { productId }
           );
-          const variant = variantResult.data?.product?.variants?.edges?.[0]?.node;
+          const allVariants = variantResult.data?.product?.variants?.edges?.map((edge) => edge.node) ?? [];
+          const variant = conditionsOn
+            ? allVariants.find((item) => String(item.sku || '').toLowerCase().endsWith('-nm')) ?? allVariants[0]
+            : allVariants[0];
           if (!variant) {
             failed++;
             log(`ERROR ${sku}: no variant found`);
             continue;
           }
 
-          // Update price and SKU via REST
-          const variantNumericId = variant.id.split('/').pop();
-          const restUrl = `https://${shop}/admin/api/${SHOPIFY_API_VERSION}/variants/${variantNumericId}.json`;
-          const restResp = await fetch(restUrl, {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json', 'X-Shopify-Access-Token': accessToken },
-            body: JSON.stringify({ variant: { id: variantNumericId, price: Math.round(finish.price * CLP_RATE).toString(), sku, inventory_management: 'shopify', requires_shipping: true } }),
-          });
-          const restJson = await restResp.json();
-          if (!restResp.ok || restJson.errors) {
-            failed++;
-            log(`ERROR ${sku}: REST variant update failed`);
-            continue;
+          // Update price and SKU via REST (single-variant mode only; with
+          // conditions productSet already set the price and SKU of every variant).
+          if (!conditionsOn) {
+            const variantNumericId = variant.id.split('/').pop();
+            const restUrl = `https://${shop}/admin/api/${SHOPIFY_API_VERSION}/variants/${variantNumericId}.json`;
+            const restResp = await fetch(restUrl, {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json', 'X-Shopify-Access-Token': accessToken },
+              body: JSON.stringify({ variant: { id: variantNumericId, price: Math.round(finish.price * CLP_RATE).toString(), sku, inventory_management: 'shopify', requires_shipping: true } }),
+            });
+            const restJson = await restResp.json();
+            if (!restResp.ok || restJson.errors) {
+              failed++;
+              log(`ERROR ${sku}: REST variant update failed`);
+              continue;
+            }
           }
 
           // Enable inventory tracking

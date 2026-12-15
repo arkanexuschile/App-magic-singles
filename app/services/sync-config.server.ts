@@ -31,6 +31,7 @@ export type SyncConfigurationRecord = {
   minimumPrice: number;
   disableSuspiciousPriceAlert: boolean;
   suspiciousPriceAlertThresholdPercent: number;
+  conditionPricingMode: string;
   conditionPercentLp: number;
   conditionPercentMp: number;
   conditionPercentHp: number;
@@ -93,6 +94,7 @@ const DEFAULT_CONFIG: Omit<SyncConfigurationRecord, "shop"> = {
   minimumPrice: 0,
   disableSuspiciousPriceAlert: false,
   suspiciousPriceAlertThresholdPercent: 50,
+  conditionPricingMode: "percent",
   conditionPercentLp: 90,
   conditionPercentMp: 75,
   conditionPercentHp: 60,
@@ -356,6 +358,7 @@ export function toSyncPreferences(record: SyncConfigurationRecord): SyncPreferen
     minimumPrice: record.minimumPrice,
     disableSuspiciousPriceAlert: record.disableSuspiciousPriceAlert,
     suspiciousPriceAlertThresholdPercent: record.suspiciousPriceAlertThresholdPercent,
+    conditionPricingMode: record.conditionPricingMode,
     conditionPercentLp: record.conditionPercentLp,
     conditionPercentMp: record.conditionPercentMp,
     conditionPercentHp: record.conditionPercentHp,
