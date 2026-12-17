@@ -94,7 +94,7 @@ const DEFAULT_CONFIG: Omit<SyncConfigurationRecord, "shop"> = {
   minimumPrice: 0,
   disableSuspiciousPriceAlert: false,
   suspiciousPriceAlertThresholdPercent: 50,
-  conditionPricingMode: "percent",
+  conditionPricingMode: "off",
   conditionPercentLp: 90,
   conditionPercentMp: 75,
   conditionPercentHp: 60,
