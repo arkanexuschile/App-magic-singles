@@ -12,6 +12,7 @@ import {
   resolveCustomScryfallIdentifier,
 } from "./price-sync-matchers/custom-field.server";
 import { resolveSkuForLookup } from "./price-sync-matchers/sku.server";
+import { conditionFromSku, conditionPercent } from "./conditions.server";
 import type { ScryfallCard } from "./price-sync-matchers/types";
 import type { AdminGraphqlClient } from "./shopify/admin-client.server";
 import { writeSyncLog } from "./sync-log.server";
@@ -4084,6 +4085,21 @@ export async function syncCatalogWithScryfall(params: {
 
   for (const variant of variants) {
     try {
+      // Condition comes from the SKU suffix (-NM/-LP/-MP/-HP/-DMG); legacy SKUs
+      // without a suffix are Near Mint.
+      const variantCondition = conditionFromSku(variant.sku);
+      if (preferences.conditionPricingMode === "manual" && variantCondition !== "NM") {
+        historyItemsByVariantId.set(
+          variant.id,
+          buildHistoryItem(
+            variant,
+            "skipped",
+            `Manual ${variantCondition} price (condition prices are not synced)`,
+          ),
+        );
+        continue;
+      }
+
       const match = await lookupCardForVariant(variant, preferences);
       if (!match) {
         historyItemsByVariantId.set(
@@ -4138,6 +4154,16 @@ export async function syncCatalogWithScryfall(params: {
             } else {
               priceInDisplayCurrency = Math.round(parsedSourcePrice * usdToClpRate);
             }
+          }
+          // Per-condition multiplier: LP/MP/HP/DMG are a percentage of the NM
+          // price. NM (and the "manual"/"off" modes) keep 100%.
+          if (
+            preferences.conditionPricingMode === "percent" &&
+            variantCondition !== "NM" &&
+            Number.isFinite(priceInDisplayCurrency)
+          ) {
+            const pct = conditionPercent(variantCondition, preferences);
+            priceInDisplayCurrency = Math.round((priceInDisplayCurrency * pct) / 100);
           }
           convertedPrice = Number.isFinite(priceInDisplayCurrency)
             ? priceInDisplayCurrency

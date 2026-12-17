@@ -31,11 +31,14 @@ async function main() {
         return map;
       }, new Map())
     : null;
-  // Stock per variant (scryfall_id + foil). Key format: "<id>|<0|1>".
+  // Stock per variant (scryfall_id + foil + optional condition).
+  // Key format: "<id>|<0|1>|<COND>" (legacy: "<id>|<0|1>" for NM).
   const stockByVariant = Array.isArray(cardSelections) && cardSelections.length > 0
     ? cardSelections.reduce((map, sel) => {
-        const key = `${String(sel.scryfallId)}|${sel.foil ? 1 : 0}`;
-        map.set(key, Number(sel.stock) || 0);
+        const base = `${String(sel.scryfallId)}|${sel.foil ? 1 : 0}`;
+        const cond = String(sel.condition || 'NM').toUpperCase();
+        map.set(`${base}|${cond}`, Number(sel.stock) || 0);
+        if (!map.has(base)) map.set(base, Number(sel.stock) || 0);
         return map;
       }, new Map())
     : null;
@@ -502,8 +505,15 @@ async function main() {
         for (const finish of keptFinishes) {
           const cardLangSuffix = card.lang === 'en' ? '' : card.lang;
           const sku = `${card.setCode}${card.collectorNumber}${cardLangSuffix}${finish.foil ? 'foil' : ''}`;
-          // Stock provided via Excel for this exact variant.
-          const variantStock = stockByVariant ? (stockByVariant.get(`${card.id}|${finish.foil ? 1 : 0}`) || 0) : 0;
+          // Stock provided via Excel for this exact variant (NM by default).
+          const stockForCondition = (condCode) => {
+            if (!stockByVariant) return 0;
+            const keyed = stockByVariant.get(`${card.id}|${finish.foil ? 1 : 0}|${condCode}`);
+            if (keyed !== undefined) return keyed;
+            if (condCode === 'NM') return stockByVariant.get(`${card.id}|${finish.foil ? 1 : 0}`) || 0;
+            return 0;
+          };
+          const variantStock = stockForCondition('NM');
           // Whitelist mode: this exact variant is already published.
           // With conditions the SKU carries a -NM/-LP/... suffix.
           if (
@@ -628,9 +638,12 @@ async function main() {
             }
           }
 
-          // Enable inventory tracking
-          const invId = variant.inventoryItem?.id;
-          if (invId) {
+          // Enable inventory tracking (all condition variants when enabled) and
+          // apply the stock provided via Excel.
+          const variantsForInventory = conditionsOn ? allVariants : [variant];
+          for (const invVariant of variantsForInventory) {
+            const invId = invVariant.inventoryItem?.id;
+            if (!invId) continue;
             const invNumericId = invId.split('/').pop();
             const trackResp = await fetch(`https://${shop}/admin/api/${SHOPIFY_API_VERSION}/inventory_items/${invNumericId}.json`, {
               method: 'PUT',
@@ -641,9 +654,11 @@ async function main() {
             if (!trackResp.ok) {
               log(`WARN ${sku}: inventory tracking failed: ${JSON.stringify(trackJson)}`);
             }
-            // Apply the stock provided via Excel (only when > 0).
-            if (variantStock > 0) {
-              await applyVariantStock(variant.inventoryItem.id, variantStock);
+            const condMatch = /-(nm|lp|mp|hp|dmg)\s*$/i.exec(String(invVariant.sku || ''));
+            const invCond = conditionsOn && condMatch ? condMatch[1].toUpperCase() : 'NM';
+            const invStock = conditionsOn ? stockForCondition(invCond) : variantStock;
+            if (invStock > 0) {
+              await applyVariantStock(invId, invStock);
             }
           }
 

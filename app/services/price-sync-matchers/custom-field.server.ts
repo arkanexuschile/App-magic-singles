@@ -1,5 +1,6 @@
 import { writeSyncLog } from "../sync-log.server";
 import { normalizeScryfallIdentifier } from "./scryfall-api.server";
+import { isConditionSuffixSku } from "../conditions.server";
 import type {
   CardLookupMatch,
   CustomScryfallPrefs,
@@ -10,6 +11,7 @@ import type {
 } from "./types";
 
 type CustomIdentifierVariant = {
+  sku?: string | null;
   customScryfallIdField: { value: string } | null;
   product: {
     totalVariants?: number;
@@ -36,7 +38,8 @@ export function resolveCustomScryfallIdentifier(
 
   const canUseProductLevelFallback =
     prefs.allowProductLevelCustomScryfallFallback ||
-    (variant.product.totalVariants ?? 1) <= 1;
+    (variant.product.totalVariants ?? 1) <= 1 ||
+    isConditionSuffixSku(variant.sku);
   if (!canUseProductLevelFallback) {
     return null;
   }
@@ -65,7 +68,8 @@ export function hasCustomScryfallIdentifierCandidate(
 
   const canUseProductLevelFallback =
     prefs.allowProductLevelCustomScryfallFallback ||
-    (variant.product.totalVariants ?? 1) <= 1;
+    (variant.product.totalVariants ?? 1) <= 1 ||
+    isConditionSuffixSku(variant.sku);
   if (!canUseProductLevelFallback) {
     return false;
   }

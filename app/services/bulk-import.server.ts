@@ -1,11 +1,13 @@
 import * as XLSX from "xlsx";
 import { mapScryfallCard, SCRYFALL_API } from "./set-importer.server";
 import type { ScryfallCardInfo, ScryfallCardJson } from "./set-importer.server";
+import { normalizeCondition } from "./conditions.server";
 
 export type CardSelection = {
   scryfallId: string;
   foil: boolean;
   stock: number;
+  condition?: string;
 };
 
 export type ExportGroup = {
@@ -103,6 +105,7 @@ const CATALOG_HEADER_ES = [
   "edición",
   "acabado",
   "imagen_url",
+  "condición",
   "cantidad",
   "INCLUIR",
 ];
@@ -117,6 +120,7 @@ const CATALOG_HEADER_EN = [
   "edition",
   "finish",
   "image_url",
+  "condition",
   "quantity",
   "INCLUDE",
 ];
@@ -157,6 +161,7 @@ const CATALOG_COLS = [
   { wch: 40 },
   { wch: 10 },
   { wch: 60 },
+  { wch: 12 },
   { wch: 10 },
   { wch: 10 },
 ];
@@ -202,6 +207,7 @@ export function buildCatalogBuffer(cards: ScryfallCardInfo[], lang: "es" | "en" 
           c.set_name,
           finish === "foil" ? "foil" : "no-foil",
           c.imageUrl || "",
+          "NM",
           "",
           "",
         ]);
@@ -239,6 +245,9 @@ export function parseImportBuffer(buffer: ArrayBuffer): ExportGroup[] {
     const finishCol = header.findIndex((h) => h === "acabado" || h === "finish");
     const includeCol = header.findIndex((h) => h === "incluir" || h === "include");
     const stockCol = header.findIndex((h) => h === "cantidad" || h === "quantity");
+    const conditionCol = header.findIndex(
+      (h) => h === "condición" || h === "condicion" || h === "condition",
+    );
 
     if (setCol < 0 || idCol < 0) {
       throw new Error("MISSING_COLUMNS");
@@ -268,7 +277,13 @@ export function parseImportBuffer(buffer: ArrayBuffer): ExportGroup[] {
       if (!isMarked(row[includeCol])) continue;
 
       const group = grouped.get(setCode) ?? { setCode, cardSelections: [] };
-      group.cardSelections.push({ scryfallId: cardId, foil: parseFoil(row[finishCol]), stock: parseStock(row[stockCol]) });
+      const condition = conditionCol >= 0 ? normalizeCondition(String(row[conditionCol] ?? "")) : null;
+      group.cardSelections.push({
+        scryfallId: cardId,
+        foil: parseFoil(row[finishCol]),
+        stock: parseStock(row[stockCol]),
+        condition: condition ?? "NM",
+      });
       grouped.set(setCode, group);
     }
   }

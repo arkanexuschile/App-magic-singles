@@ -1,4 +1,4 @@
-import type { SetImportJob } from "@prisma/client";
+﻿import type { SetImportJob } from "@prisma/client";
 import { spawn } from "child_process";
 import path from "path";
 import db from "../db.server";
@@ -128,7 +128,7 @@ export async function enqueueSetImport(params: {
   lang?: string;
   uiLang?: "es" | "en";
   cardIds?: string[];
-  cardSelections?: Array<{ scryfallId: string; foil: boolean; stock: number }>;
+  cardSelections?: Array<{ scryfallId: string; foil: boolean; stock: number; condition?: string }>;
 }): Promise<{ job: SetImportJobView; alreadyRunning: boolean }> {
   const setCode = params.setCode.toLowerCase();
 
@@ -202,7 +202,7 @@ async function runJobInBackground(params: {
   lang?: string;
   uiLang?: "es" | "en";
   cardIds?: string[];
-  cardSelections?: Array<{ scryfallId: string; foil: boolean; stock: number }>;
+  cardSelections?: Array<{ scryfallId: string; foil: boolean; stock: number; condition?: string }>;
 }): Promise<void> {
   await importSemaphore.acquire();
   try {
@@ -222,7 +222,7 @@ async function runJobInBackgroundInner(params: {
   lang?: string;
   uiLang?: "es" | "en";
   cardIds?: string[];
-  cardSelections?: Array<{ scryfallId: string; foil: boolean; stock: number }>;
+  cardSelections?: Array<{ scryfallId: string; foil: boolean; stock: number; condition?: string }>;
 }): Promise<void> {
   const { jobId, shop, accessToken, setCode, createAsActive, lang, cardIds, cardSelections } = params;
 
